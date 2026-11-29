@@ -157,6 +157,7 @@ PROJECTS_DIR = THIS_PROJECT.parent
 
 # project "financials"
 QP_PLOTS_DIR = PROJECTS_DIR / "financials/collect/plots"
+LOCAL_NODE_URL = "http://localhost:3000"
 
 # project "data"
 BASE_DATA_DIR = PROJECTS_DIR / "data"

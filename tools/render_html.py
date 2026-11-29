@@ -6,7 +6,7 @@ from html import escape
 from datetime import datetime
 from build.tools.tools import get_FN_GUIDE_url, get_NAVER_url
 from build.models.settings import BASE_DATA_DIR, MAX_SEGMENTS
-from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS, QP_PLOTS_DIR 
+from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS, QP_PLOTS_DIR, LOCAL_NODE_URL
 from pydantic import BaseModel
 from pathlib import Path
 from markdown_it import MarkdownIt
@@ -349,7 +349,7 @@ def _render_images(output_file, meta_dict):
     if code:
         plot_path = QP_PLOTS_DIR / f"{code}.png"
         if plot_path.exists():
-            images.append(plot_path.resolve().as_uri())
+            images.append(f"{LOCAL_NODE_URL}/plots/{escape(str(code), quote=True)}.png")
 
     # ------------------------------
     # may add additional images here
