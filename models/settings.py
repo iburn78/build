@@ -155,6 +155,9 @@ CLASSIFICATION_PATH = max(REFS_DIR.glob("krics_[0-9]*"), default=None) / "summar
 # projects path
 PROJECTS_DIR = THIS_PROJECT.parent
 
+# project "financials"
+QP_PLOTS_DIR = PROJECTS_DIR / "financials/collect/plots"
+
 # project "data"
 BASE_DATA_DIR = PROJECTS_DIR / "data"
 BUILD_DIR = BASE_DATA_DIR / "build"
@@ -202,10 +205,8 @@ def _env_enabled(name: str, default: str) -> bool:
 COLLECT_NEWS = _env_enabled("BUILD_COLLECT_NEWS", _PLATFORM_COLLECTION_DEFAULT)
 COLLECT_LLM_RESEARCH = _env_enabled("BUILD_LLM_RESEARCH", _PLATFORM_COLLECTION_DEFAULT)
 
-QUARTERLY_PERFORMANCES_URL = 'http://10.245.110.101:3000'
 
 TEMPLATE_HTML = THIS_PROJECT / "tools" / "templates" / "dict_template.html"
-INDEX_HTML = "http://localhost:3000"
 
 show_in_search = """Search tips
 • Search Profiles (including segments), Components, and Valuechains by a case-insensitive part of their displayed name or ID.

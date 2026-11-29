@@ -1,4 +1,3 @@
-import requests
 import hashlib
 import math
 import re
@@ -6,8 +5,8 @@ import unicodedata
 from html import escape
 from datetime import datetime
 from build.tools.tools import get_FN_GUIDE_url, get_NAVER_url
-from build.models.settings import QUARTERLY_PERFORMANCES_URL, INDEX_HTML, BASE_DATA_DIR, MAX_SEGMENTS
-from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS 
+from build.models.settings import BASE_DATA_DIR, MAX_SEGMENTS
+from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS, QP_PLOTS_DIR 
 from pydantic import BaseModel
 from pathlib import Path
 from markdown_it import MarkdownIt
@@ -316,7 +315,7 @@ def _render_header(object_type, column_names):
             segment_names.append('<th class="value segment-name"></th>')
 
     header = f"""<tr class="header-row">
-                            <th class="label"><a href="{INDEX_HTML}/#{escape(str(object_type).lower())}s">{escape(str(object_type))}</a></th>
+                            <th class="label">{escape(str(object_type))}</th>
                             {"".join(cells).strip()}
                         </tr>"""
     if any(column.get("segment_name") is not None for column in column_names):
@@ -339,14 +338,6 @@ def _render_table(header, rows, value_column_count):
                         {"".join(rows).strip()}    
                     </tbody>"""
 
-def _url_exists(url):
-    try:
-        with requests.get(url, stream=True, timeout=2) as response:
-            content_type = response.headers.get("Content-Type", "").split(";", 1)[0]
-            return response.status_code == 200 and content_type.startswith("image/")
-    except requests.RequestException:
-        return False
-
 def _render_images(output_file, meta_dict):
     images = []
 
@@ -356,9 +347,9 @@ def _render_images(output_file, meta_dict):
 
     code = meta_dict.get('code')
     if code:
-        url = f"{QUARTERLY_PERFORMANCES_URL}/data/{code}.png"
-        if _url_exists(url):
-            images.append(url)
+        plot_path = QP_PLOTS_DIR / f"{code}.png"
+        if plot_path.exists():
+            images.append(plot_path.resolve().as_uri())
 
     # ------------------------------
     # may add additional images here
@@ -376,13 +367,11 @@ def _get_ext_links(code):
     if isinstance(code, str): 
         return f'''
                     <div class="ext-links">
-                        <a class="ext-link" href="{INDEX_HTML}">QP</a>
                         <a class="ext-link" href="#" onclick="openPopup('{get_NAVER_url(code)}', true); return false;">NV</a>
                         <a class="ext-link" href="#" onclick="openPopup('{get_FN_GUIDE_url(code)}', true); return false;">FN</a>
                     </div>'''
     return f'''
                     <div class="ext-links">
-                        <a class="ext-link" href="{INDEX_HTML}">QP</a>
                     </div>'''
 
 def _render_financials(target_type, target_key, financials_names: list, financials_list: list, output_file: Path, collapsed_paths=None, no_chart_keys=None):
