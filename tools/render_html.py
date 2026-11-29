@@ -6,7 +6,7 @@ import unicodedata
 from html import escape
 from datetime import datetime
 from build.tools.tools import get_FN_GUIDE_url, get_NAVER_url
-from build.models.settings import QUARTERLY_PERFORMANCES_URL, INDEX_HTML, BASE_DATA_DIR
+from build.models.settings import QUARTERLY_PERFORMANCES_URL, INDEX_HTML, BASE_DATA_DIR, MAX_SEGMENTS
 from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS 
 from pydantic import BaseModel
 from pathlib import Path
@@ -561,6 +561,23 @@ def _render_info_section(section):
                             <tr>
                                 <th>{escape(str(field_name))}</th>
                                 <td><span class="{recommendation_class}">{recommendation}</span></td>
+                            </tr>
+            """)
+            continue
+
+        if field_name == "create_segments":
+            controls = list(value or [])
+            options = "".join(
+                f'<label>{chr(ord("A") + index)} '
+                f'<input class="segment-control-checkbox" type="checkbox" '
+                f'data-segment-index="{index}" disabled{" checked" if index < len(controls) and controls[index] else ""}>'
+                "</label>"
+                for index in range(MAX_SEGMENTS)
+            )
+            rows.append(f"""
+                            <tr>
+                                <th>{escape(str(field_name))}</th>
+                                <td><div class="segment-controls">{options}</div></td>
                             </tr>
             """)
             continue

@@ -7,7 +7,14 @@ from pydantic import BaseModel
 import pandas as pd
 from threading import RLock
 from data.tools.load import df_krx, get_name
-from build.models.settings import COMPONENTS_DIR, VALUECHAINS_DIR, REFS_DIR, CLASSIFICATION_PATH, CLASSIFICATION_STRUCTURE
+from build.models.settings import (
+    COMPONENTS_DIR,
+    PROFILES_DIR,
+    VALUECHAINS_DIR,
+    REFS_DIR,
+    CLASSIFICATION_PATH,
+    CLASSIFICATION_STRUCTURE,
+)
 
 df_krx = df_krx
 get_name = get_name
@@ -16,39 +23,135 @@ sector_structure = json.loads(CLASSIFICATION_STRUCTURE.read_text(encoding="utf-8
 _df_sector_lock = RLock()
 
 #%%
-def sync_classification_structure() -> None:
-    """Refresh subindustry member codes from the current sector summary."""
-    with _df_sector_lock:
-        if "classification" not in df_sector.columns:
-            members = {}
-        else:
-            members = {}
-            for code, classification in df_sector["classification"].items():
-                if pd.isna(classification):
-                    continue
-                classification = str(classification).strip()
-                if not classification or classification.lower() == "nan":
-                    continue
-                members.setdefault(classification, []).append(str(code))
+def _save_classification_structure() -> None:
+    CLASSIFICATION_STRUCTURE.parent.mkdir(parents=True, exist_ok=True)
+    CLASSIFICATION_STRUCTURE.write_text(
+        json.dumps(sector_structure, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
-        for sector in sector_structure.get("sectors", []):
-            for group in sector.get("groups", []):
-                for industry in group.get("industries", []):
-                    for subindustry in industry.get("subindustries", []):
-                        subindustry["companies"] = sorted(
-                            members.get(str(subindustry.get("code")), [])
-                        )
-        CLASSIFICATION_STRUCTURE.parent.mkdir(parents=True, exist_ok=True)
-        CLASSIFICATION_STRUCTURE.write_text(
-            json.dumps(sector_structure, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+
+def reload_classification_structure() -> None:
+    """Reload the JSON taxonomy in place so imported references stay current."""
+    if not CLASSIFICATION_STRUCTURE.is_file():
+        return
+    loaded = json.loads(CLASSIFICATION_STRUCTURE.read_text(encoding="utf-8"))
+    sector_structure.clear()
+    sector_structure.update(loaded)
+
+
+def _subindustries():
+    for sector in sector_structure.get("sectors", []):
+        for group in sector.get("groups", []):
+            for industry in group.get("industries", []):
+                yield from industry.get("subindustries", [])
+
+
+def get_classification_from_structure(subindustry_code: str) -> dict | None:
+    """Return the full named taxonomy path for a leaf code in the JSON structure."""
+    reload_classification_structure()
+    subindustry_code = str(subindustry_code).strip()
+    for sector in sector_structure.get("sectors", []):
+        for group in sector.get("groups", []):
+            for industry in group.get("industries", []):
+                for subindustry in industry.get("subindustries", []):
+                    if str(subindustry.get("code", "")).strip() == subindustry_code:
+                        return {
+                            "sector": f"{sector['name']['ko']} ({sector['code']})",
+                            "group": f"{group['name']['ko']} ({group['code']})",
+                            "industry": f"{industry['name']['ko']} ({industry['code']})",
+                            "subindustry": f"{subindustry['name']['ko']} ({subindustry['code']})",
+                        }
+    return None
+
+
+def get_structure_member_subindustry(member_code: str) -> str | None:
+    reload_classification_structure()
+    member_code = str(member_code).strip()
+    for subindustry in _subindustries():
+        if member_code in {str(code).strip() for code in subindustry.get("companies", [])}:
+            return str(subindustry.get("code", "")).strip()
+    return None
+
+
+def _set_classification_structure_member(member_code: str, classification_code: str | None) -> None:
+    """Update one member in JSON without replacing manually curated memberships."""
+    reload_classification_structure()
+    member_code = str(member_code).strip()
+    classification_code = str(classification_code).strip() if classification_code else None
+    target = None
+    for subindustry in _subindustries():
+        raw_companies = subindustry.get("companies")
+        if not isinstance(raw_companies, list):
+            raw_companies = []
+        contains_member = any(
+            str(code).strip() == member_code for code in raw_companies
         )
+        companies = [
+            str(code).strip()
+            for code in raw_companies
+            if str(code).strip() != member_code
+        ]
+        if classification_code and str(subindustry.get("code", "")).strip() == classification_code:
+            target = subindustry
+            companies.append(member_code)
+        if contains_member or target is subindustry:
+            subindustry["companies"] = sorted(set(companies))
+
+    if classification_code and target is None:
+        raise ValueError(
+            f"Subindustry {classification_code} is missing from {CLASSIFICATION_STRUCTURE}"
+        )
+    _save_classification_structure()
 
 
 def _save_df_sector() -> None:
     CLASSIFICATION_PATH.parent.mkdir(parents=True, exist_ok=True)
     df_sector.to_pickle(CLASSIFICATION_PATH)
-    sync_classification_structure()
+
+
+def ensure_classification_column() -> None:
+    with _df_sector_lock:
+        if "classification" not in df_sector.columns:
+            df_sector["classification"] = pd.Series(index=df_sector.index, dtype="object")
+            _save_df_sector()
+
+
+def delete_segment_classifications(segment_codes: list[str]) -> None:
+    """Remove generated segment rows and their memberships from both sources."""
+    segment_codes = sorted({str(code).strip() for code in segment_codes if str(code).strip()})
+    if not segment_codes:
+        return
+    with _df_sector_lock:
+        present_codes = [code for code in segment_codes if code in df_sector.index]
+        if present_codes:
+            df_sector.drop(index=present_codes, inplace=True)
+            _save_df_sector()
+        for code in segment_codes:
+            _set_classification_structure_member(code, None)
+
+
+def delete_profile_classifications(stock_code: str) -> None:
+    """Keep the imported company row, clear its class, and remove generated segments."""
+    stock_code = _normalize_stock_code(stock_code)
+    with _df_sector_lock:
+        segment_codes = [
+            str(index).strip()
+            for index in df_sector.index
+            if re.search(r"\([A-Za-z]\)$", str(index).strip())
+            and _normalize_stock_code(re.sub(r"\([A-Za-z]\)$", "", str(index).strip())) == stock_code
+        ]
+        present_codes = [code for code in segment_codes if code in df_sector.index]
+        if present_codes:
+            df_sector.drop(index=present_codes, inplace=True)
+        if "classification" not in df_sector.columns:
+            df_sector["classification"] = pd.Series(index=df_sector.index, dtype="object")
+        if stock_code in df_sector.index:
+            df_sector.at[stock_code, "classification"] = pd.NA
+        _save_df_sector()
+
+    for code in [stock_code, *segment_codes]:
+        _set_classification_structure_member(code, None)
 
 # Migrate older summary files before using the sector_group column.
 if "sector_group" not in df_sector.columns and "class" in df_sector.columns:
@@ -110,16 +213,6 @@ def delete_stock_profile(stock_code: str) -> dict:
     deleted = delete_profile_by_code(stock_code)
     changed_components = _remove_profile_from_components(stock_code)
 
-    # Drop the issuer and its segment rows from the source classification.
-    with _df_sector_lock:
-        indexes_to_drop = [
-            index for index in df_sector.index
-            if _normalize_stock_code(get_id(str(index).strip())[0]) == stock_code
-        ]
-        if indexes_to_drop:
-            df_sector.drop(index=indexes_to_drop, inplace=True)
-            _save_df_sector()
-
     return {
         "ok": True,
         "stock_code": stock_code,
@@ -133,12 +226,17 @@ def _remove_delisted_profiles() -> None:
         _normalize_stock_code(code)
         for code in df_krx.index
     }
-    profile_codes = {
-        _normalize_stock_code(raw_code)
-        for raw_code in df_sector.index
-        if not re.search(r"\([A-Za-z]\)$", str(raw_code).strip())
-        and re.fullmatch(r"\d{6}", _normalize_stock_code(raw_code))
-    }
+    profile_codes = set()
+    for path in PROFILES_DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if data.get("segment_name"):
+            continue
+        code = _normalize_stock_code(data.get("code") or data.get("key", ""))
+        if re.fullmatch(r"\d{6}", code):
+            profile_codes.add(code)
     delisted_codes = sorted(profile_codes - listed_codes)
     for stock_code in delisted_codes:
         result = delete_stock_profile(stock_code)
@@ -147,14 +245,13 @@ def _remove_delisted_profiles() -> None:
             f"{len(result['deleted_files'])} files, "
             f"{len(result['updated_components'])} components updated"
         )
-    if not delisted_codes:
-        sync_classification_structure()
 
 
 def get_industries(
     company_code: str | None = None,
     class_code: str | None = None,
 ) -> dict:
+    reload_classification_structure()
     if (company_code is None) == (class_code is None):
         raise ValueError("Provide exactly one of company_code or class_code")
 
@@ -183,6 +280,8 @@ def save_company_classification(
     company_code: str,
     class_code: str,
     classification_code: str,
+    *,
+    force_structure: bool = False,
 ) -> None:
     """Save a company's group and final subindustry code when they change."""
     company_code = str(company_code).strip().zfill(6)
@@ -196,15 +295,20 @@ def save_company_classification(
             and "classification" in df_sector.columns
             and str(df_sector.at[company_code, "classification"]) == classification_code
         ):
+            if force_structure:
+                _set_classification_structure_member(company_code, classification_code)
             return
         df_sector.loc[company_code, "sector_group"] = class_code
         df_sector.loc[company_code, "classification"] = classification_code
         _save_df_sector()
+        _set_classification_structure_member(company_code, classification_code)
 
 def save_segment_classification(
     segment_code: str,
     company_code: str,
     classification_code: str,
+    *,
+    force_structure: bool = False,
 ) -> None:
     """Save a segment row with inherited company fields and its own leaf code."""
     segment_code = str(segment_code).strip()
@@ -232,10 +336,13 @@ def save_segment_classification(
                 or str(current.get(column)) == str(value)
                 for column, value in values.items()
             ):
+                if force_structure:
+                    _set_classification_structure_member(segment_code, classification_code)
                 return
 
         df_sector.loc[segment_code, list(values)] = list(values.values())
         _save_df_sector()
+        _set_classification_structure_member(segment_code, classification_code)
 
 def sanitized_filename(name): 
     if name is None or "": raise ValueError(f'name should be given: {name}')

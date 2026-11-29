@@ -88,6 +88,10 @@ def delete_profile_by_code(stock_code: str) -> dict:
     if len(profiles) > 1:
         raise ValueError(f"Profile code is ambiguous: {stock_code}")
 
+    from build.tools.tools import delete_profile_classifications
+
+    delete_profile_classifications(stock_code)
+
     deleted = []
     if profiles:
         profile_path = profiles[0]
@@ -125,6 +129,11 @@ def delete_instance(data: dict) -> dict:
         model_data = json.loads(json_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise ValueError(f"Could not read model data: {json_path.name}") from error
+
+    if model_type == "Segment":
+        from build.tools.tools import delete_segment_classifications
+
+        delete_segment_classifications([object_id])
 
     filename = json_path.stem
     deleted = _delete_model_files(json_path)

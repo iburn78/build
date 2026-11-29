@@ -9,7 +9,7 @@ DATA_DIR = PROFILES_DIR.parents[1]
 COMPONENTS_DIR = DATA_DIR / "build" / "components"
 VALUECHAINS_DIR = DATA_DIR / "build" / "valuechains"
 PER_BOUND = 40
-OPMARGIN_BOUND = 0.8
+OPMARGIN_BOUND = 0.75
 CATEGORY_COLORS = {
     "A": "#003B73",  # dark blue
     "B": "#1976D2",  # blue
@@ -56,6 +56,7 @@ def build_profile_plot_data() -> dict:
 
     return {
         "per_bound": PER_BOUND,
+        "opmargin_bound": OPMARGIN_BOUND,
         "category_colors": CATEGORY_COLORS,
         "plot_style": PLOT_STYLE,
         "points": rows,
@@ -95,6 +96,7 @@ def build_collection_plot_data(model_type: str) -> dict:
     label = "Components" if model_type == "Component" else "Value Chains"
     return {
         "per_bound": PER_BOUND,
+        "opmargin_bound": OPMARGIN_BOUND,
         "category_colors": CATEGORY_COLORS,
         "plot_style": PLOT_STYLE,
         "points": rows,

@@ -24,8 +24,11 @@ from build.tools.tools import (
     sanitized_filename,
     business_days_elapsed,
     get_industries,
+    get_classification_from_structure,
+    get_structure_member_subindustry,
     save_company_classification,
     save_segment_classification,
+    df_sector,
 )
 from build.models.settings import (
     BUILD_DIR,
@@ -857,12 +860,33 @@ class JsonModel(BaseModel, ABC):
                 return False
         return True
 
-    def _classification_for_financials(self):
+    def _classification_for_financials(self, *, prefer_saved_sources: bool = True):
         """Reuse saved full classification, or classify this profile/segment once."""
+        member_code = (
+            str(self.key).strip()
+            if hasattr(self, "profile_code")
+            else str(getattr(self, "code", "")).strip().zfill(6)
+        )
+        if prefer_saved_sources:
+            structure_code = get_structure_member_subindustry(member_code)
+            if structure_code:
+                structure_classification = get_classification_from_structure(structure_code)
+                if self._classification_is_complete(structure_classification):
+                    self._persist_profile_classification(structure_classification)
+                    return structure_classification
+
         existing = (self.financials or {}).get("meta", {}).get("classification")
-        if self._classification_is_complete(existing):
+        if prefer_saved_sources and self._classification_is_complete(existing):
             self._persist_profile_classification(existing)
             return copy.deepcopy(existing)
+
+        if prefer_saved_sources and member_code in df_sector.index and "classification" in df_sector.columns:
+            saved_code = str(df_sector.at[member_code, "classification"]).strip()
+            if saved_code.lower() not in {"", "nan", "<na>", "none"}:
+                saved_classification = get_classification_from_structure(saved_code)
+                if self._classification_is_complete(saved_classification):
+                    self._persist_profile_classification(saved_classification)
+                    return saved_classification
 
         company_code = str(getattr(self, "code", getattr(self, "profile_code", ""))).strip().zfill(6)
         try:

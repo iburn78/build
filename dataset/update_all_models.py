@@ -2,15 +2,26 @@ import json
 import re
 import sys
 from contextlib import contextmanager
-from collections import defaultdict
 import pandas as pd
 from build.models.profile import Profile
 from build.models.component import Component
 from build.models.valuechain import ValueChain
 from build.models.segment import Segment
-from build.models.settings import PROFILES_DIR, COMPONENTS_DIR, VALUECHAINS_DIR
+from build.models.settings import (
+    PROFILES_DIR,
+    COMPONENTS_DIR,
+    COMPONENT_NEWS_DIR,
+    VALUECHAINS_DIR,
+    VALUECHAIN_NEWS_DIR,
+)
 from build.models.json_model import sanitized_filename
-from build.tools.tools import df_sector, sector_structure
+from build.tools.tools import (
+    df_krx,
+    df_sector,
+    ensure_classification_column,
+    reload_classification_structure,
+    sector_structure,
+)
 from tqdm import tqdm
 
 @contextmanager
@@ -70,21 +81,25 @@ def update_profiles() -> None:
 
 def update_unclassified_profiles() -> None:
     """Refresh profiles whose classification row is missing."""
-    if "classification" not in df_sector.columns:
-        print(
-            "Classification column missing; skipping unclassified profiles.",
-            file=sys.stderr,
-            flush=True,
-        )
-        return
+    ensure_classification_column()
 
     # Profile.get_item(parent) refreshes the profile and all of its segments,
     # so collapse segment keys to their parent and avoid duplicate work.
+    listed_codes = {
+        str(code).strip().zfill(6)
+        for code in df_krx.index
+        if str(code).strip().isdigit()
+    }
     profile_keys = sorted({
         re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip())
         for member_code, classification in df_sector["classification"].items()
-        if pd.isna(classification)
+        if (
+            pd.isna(classification)
+            or not str(classification).strip()
+            or str(classification).strip().lower() == "nan"
+        )
         and str(member_code).strip()
+        and re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip()).zfill(6) in listed_codes
     })
     if not profile_keys:
         return
@@ -98,6 +113,20 @@ def update_unclassified_profiles() -> None:
     for key in tqdm(profile_keys, colour='#404040', total=total):
         try:
             Profile.get_item(key)
+            segment_keys = [
+                str(member_code).strip()
+                for member_code, classification in df_sector["classification"].items()
+                if re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip()) == key
+                and re.search(r"\([A-Za-z]\)$", str(member_code).strip())
+                and (
+                    pd.isna(classification)
+                    or not str(classification).strip()
+                    or str(classification).strip().lower() == "nan"
+                )
+            ]
+            for segment_key in segment_keys:
+                if Segment._get_json_path_from_prefix(segment_key) is not None:
+                    Segment.get_item(segment_key)
         except Exception as error:
             print(f"Skipping {key}: {error}", file=sys.stderr, flush=True)
 
@@ -122,25 +151,82 @@ def update_valuechains() -> None:
         ValueChain.get_item(data["key"])
 
 
+def _index_taxonomy_models(model_class):
+    """Index taxonomy model JSON files by the code at the start of their key."""
+    indexed = {}
+    for path in model_class.DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        code = str(data.get("key", "")).split(maxsplit=1)[0]
+        if code:
+            indexed.setdefault(code, []).append(path)
+    return indexed
+
+
+def _rename_taxonomy_model_by_code(
+    model_class,
+    model_index: dict,
+    code: str,
+    new_key: str,
+    news_dir,
+) -> bool:
+    """Rename one code-matched model and its sidecars while retaining its data."""
+    paths = model_index.get(str(code), [])
+    if len(paths) > 1:
+        raise ValueError(f"Multiple {model_class.__name__} models found for code {code}: {paths}")
+    if not paths:
+        return False
+
+    source = paths[0]
+    new_filename = sanitized_filename(new_key)
+    target = model_class.DIR / f"{new_filename}.json"
+    if source == target:
+        data = json.loads(source.read_text(encoding="utf-8"))
+        renamed = data.get("key") != new_key or data.get("filename") != new_filename
+        if renamed:
+            data["key"] = new_key
+            data["filename"] = new_filename
+            source.write_text(
+                json.dumps(data, ensure_ascii=False, indent=4) + "\n",
+                encoding="utf-8",
+            )
+        return renamed
+    if target.exists():
+        raise ValueError(f"Cannot rename {source.name}; target already exists: {target.name}")
+
+    old_filename = source.stem
+    source_assets = [source.with_suffix(suffix) for suffix in (".png", ".html", ".md")]
+    target_assets = [model_class.DIR / f"{new_filename}{path.suffix}" for path in source_assets]
+    for old_path, new_path in zip(source_assets, target_assets):
+        if old_path.exists() and new_path.exists():
+            raise ValueError(f"Cannot rename {old_path.name}; target already exists: {new_path.name}")
+
+    old_news_dir = news_dir / old_filename
+    new_news_dir = news_dir / new_filename
+    if old_news_dir.exists() and new_news_dir.exists():
+        raise ValueError(f"Cannot rename news directory; target already exists: {new_news_dir}")
+
+    data = json.loads(source.read_text(encoding="utf-8"))
+    data["key"] = new_key
+    data["filename"] = new_filename
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+    for old_path, new_path in zip(source_assets, target_assets):
+        if old_path.exists():
+            old_path.rename(new_path)
+    if old_news_dir.exists():
+        old_news_dir.rename(new_news_dir)
+    source.unlink()
+    model_index[str(code)] = [target]
+    return True
+
+
 def create_update_from_classification() -> None:
-    """Create taxonomy components and nested value chains from df_sector."""
-    if "classification" not in df_sector.columns:
-        print(
-            "Classification column missing; skipping taxonomy models.",
-            file=sys.stderr,
-            flush=True,
-        )
-        return
-
-    members_by_subindustry = defaultdict(list)
-    for member_code, classification_code in df_sector["classification"].items():
-        if pd.isna(classification_code):
-            continue
-        classification_code = str(classification_code).strip()
-        if not classification_code or classification_code.lower() == "nan":
-            continue
-        members_by_subindustry[classification_code].append(str(member_code).strip())
-
+    """Create taxonomy components and nested value chains from the structure JSON."""
+    reload_classification_structure()
+    component_model_index = _index_taxonomy_models(Component)
+    valuechain_model_index = _index_taxonomy_models(ValueChain)
     print(
         "Classification-derived components and valuechains updates....",
         file=sys.stderr,
@@ -160,7 +246,11 @@ def create_update_from_classification() -> None:
                 industry_components = []
                 for subindustry in industry.get("subindustries", []):
                     subindustry_code = str(subindustry.get("code", ""))
-                    member_codes = sorted(set(members_by_subindustry.get(subindustry_code, [])))
+                    member_codes = sorted({
+                        str(code).strip()
+                        for code in subindustry.get("companies", [])
+                        if str(code).strip()
+                    })
                     # A profile and its segment rows can share a leaf; represent
                     # that issuer through its segment rows only.
                     segment_parents = {
@@ -174,6 +264,13 @@ def create_update_from_classification() -> None:
                     ]
                     component_name = f"{subindustry_code} {subindustry['name']['ko']}"
                     component_path = COMPONENTS_DIR / f"{sanitized_filename(component_name)}.json"
+                    component_renamed = _rename_taxonomy_model_by_code(
+                        Component,
+                        component_model_index,
+                        subindustry_code,
+                        component_name,
+                        COMPONENT_NEWS_DIR,
+                    )
                     # Keep an existing empty component in the taxonomy. It is
                     # needed so a reassignment can clear its previous members.
                     if not member_codes and not component_path.is_file():
@@ -184,17 +281,28 @@ def create_update_from_classification() -> None:
                         allow_multiple_segments_per_company=True,
                         _exact_key_only=True,
                     )
+                    if component_renamed:
+                        component.create_html()
                     industry_components.append(component)
 
                 if not industry_components:
                     continue
                 industry_name = f"{industry['code']} {industry['name']['ko']}"
+                industry_renamed = _rename_taxonomy_model_by_code(
+                    ValueChain,
+                    valuechain_model_index,
+                    str(industry["code"]),
+                    industry_name,
+                    VALUECHAIN_NEWS_DIR,
+                )
                 industry_valuechain = ValueChain.get_item(
                     industry_name,
                     components=industry_components,
                     valuechains=[],
                     _exact_key_only=True,
                 )
+                if industry_renamed:
+                    industry_valuechain.create_html()
                 industry_valuechains.append(industry_valuechain)
 
             if not industry_valuechains:
@@ -225,6 +333,53 @@ def create_update_from_classification() -> None:
     ValueChain.get_item(
         key="0 KRX",
         valuechain_keys=sector_keys,
+    )
+
+
+def update_subindustry_component(subindustry_code: str) -> None:
+    """Refresh one existing or newly populated taxonomy component."""
+    reload_classification_structure()
+    subindustry_code = str(subindustry_code).strip()
+    subindustry = next(
+        (
+            item
+            for sector in sector_structure.get("sectors", [])
+            for group in sector.get("groups", [])
+            for industry in group.get("industries", [])
+            for item in industry.get("subindustries", [])
+            if str(item.get("code", "")).strip() == subindustry_code
+        ),
+        None,
+    )
+    if subindustry is None:
+        raise ValueError(f"Unknown KRICS subindustry code: {subindustry_code}")
+
+    component_name = f"{subindustry_code} {subindustry['name']['ko']}"
+    component_path = COMPONENTS_DIR / f"{sanitized_filename(component_name)}.json"
+    member_codes = sorted({
+        str(member_code).strip()
+        for member_code in subindustry.get("companies", [])
+        if str(member_code).strip()
+    })
+    segment_parents = {
+        code.rsplit("(", 1)[0]
+        for code in member_codes
+        if re.search(r"\([A-Za-z]\)$", code)
+    }
+    member_codes = [
+        code for code in member_codes
+        if re.search(r"\([A-Za-z]\)$", code) or code not in segment_parents
+    ]
+
+    if not member_codes and not component_path.is_file():
+        return
+
+    print(f"Updating subindustry component: {component_name}", file=sys.stderr, flush=True)
+    Component.get_item(
+        component_name,
+        keylist=member_codes,
+        allow_multiple_segments_per_company=True,
+        _exact_key_only=True,
     )
 
 

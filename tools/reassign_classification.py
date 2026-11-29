@@ -7,13 +7,35 @@ from build.models.profile import Profile
 from build.models.segment import Segment
 from build.tools.tools import (
     df_sector,
+    get_structure_member_subindustry,
     save_company_classification,
     save_segment_classification,
+    reload_classification_structure,
     sector_structure,
 )
 
 
 MODEL_CLASSES = {"Profile": Profile, "Segment": Segment}
+
+
+def _saved_subindustry_code(item) -> str | None:
+    member_code = item.key if isinstance(item, Segment) else str(item.code)
+    structure_code = get_structure_member_subindustry(member_code)
+    if structure_code:
+        return structure_code
+    if "classification" in df_sector.columns and member_code in df_sector.index:
+        value = df_sector.at[member_code, "classification"]
+        if value is not None:
+            code = str(value).strip()
+            if re.fullmatch(r"\d{4}", code):
+                return code
+
+    classification = (item.financials or {}).get("meta", {}).get("classification") or {}
+    if isinstance(classification, dict):
+        match = re.search(r"\((\d{4})\)$", str(classification.get("subindustry", "")))
+        if match:
+            return match.group(1)
+    return None
 
 
 def _find_subindustry(code: str) -> dict | None:
@@ -27,7 +49,6 @@ def _find_subindustry(code: str) -> dict | None:
                             "group": f"{group['name']['ko']} ({group['code']})",
                             "industry": f"{industry['name']['ko']} ({industry['code']})",
                             "subindustry": f"{subindustry['name']['ko']} ({subindustry['code']})",
-                            "group_code": str(group["code"]),
                         }
     return None
 
@@ -54,29 +75,20 @@ def _load_item(object_type: str, object_id: str):
     return item
 
 
-def _parent_group_code(item) -> str | None:
-    if isinstance(item, Segment):
-        parent_code = str(item.profile_code).strip().zfill(6)
-        if parent_code in df_sector.index:
-            value = df_sector.at[parent_code, "sector_group"]
-            if value is None or str(value).strip().lower() in {"", "nan", "none"}:
-                return None
-            group_code = str(value).strip()
-            if group_code.endswith(".0"):
-                group_code = group_code[:-2]
-            return group_code.zfill(2) if group_code.isdigit() else group_code
-    return None
-
-
 def _write_classification(item, classification: dict) -> None:
     if isinstance(item, Segment):
         save_segment_classification(
-            item.key, item.profile_code, classification["subindustry"].rsplit("(", 1)[1][:-1]
+            item.key,
+            item.profile_code,
+            classification["subindustry"].rsplit("(", 1)[1][:-1],
+            force_structure=True,
         )
     else:
         group_code = classification["group"].rsplit("(", 1)[1][:-1]
         subindustry_code = classification["subindustry"].rsplit("(", 1)[1][:-1]
-        save_company_classification(item.code, group_code, subindustry_code)
+        save_company_classification(
+            item.code, group_code, subindustry_code, force_structure=True
+        )
     item.financials["meta"]["classification"] = {
         key: classification[key]
         for key in ("sector", "group", "industry", "subindustry")
@@ -96,6 +108,7 @@ def _refresh_page(item) -> None:
 
 
 def reassign_classification(data: dict) -> dict:
+    reload_classification_structure()
     object_type = data.get("objectType")
     object_id = data.get("objectId")
     action = data.get("action")
@@ -105,10 +118,11 @@ def reassign_classification(data: dict) -> dict:
         raise ValueError("Choose Reassign or Auto.")
 
     item = _load_item(object_type, object_id)
+    old_subindustry_code = _saved_subindustry_code(item)
     if action == "auto":
         original = item.financials["meta"].get("classification")
         item.financials["meta"]["classification"] = None
-        classification = item._classification_for_financials()
+        classification = item._classification_for_financials(prefer_saved_sources=False)
         if not item._classification_is_complete(classification):
             item.financials["meta"]["classification"] = original
             raise ValueError("Automatic classification did not return a valid result.")
@@ -119,21 +133,23 @@ def reassign_classification(data: dict) -> dict:
         classification = _find_subindustry(code)
         if classification is None:
             raise ValueError(f"{code} is not a valid classification in the taxonomy.")
-        parent_group = _parent_group_code(item)
-        if parent_group is not None and classification["group_code"] != parent_group:
-            raise ValueError(
-                f"{code} is valid, but belongs to group {classification['group']}. "
-                "A segment must stay within its parent profile's group."
-            )
 
     _write_classification(item, classification)
     _refresh_page(item)
 
-    # Rebuild classification-derived components and their value-chain parents.
-    from build.dataset.update_all_models import _cache_model_items_for_run, create_update_from_classification
+    # Refresh only the source and destination subindustry components. Valuechains
+    # are refreshed by the normal model update flow.
+    new_match = re.search(r"\((\d{4})\)$", classification["subindustry"])
+    new_subindustry_code = new_match.group(1) if new_match else None
+    affected_codes = list(dict.fromkeys(
+        code for code in (old_subindustry_code, new_subindustry_code) if code
+    ))
+
+    from build.dataset.update_all_models import _cache_model_items_for_run, update_subindustry_component
 
     with _cache_model_items_for_run():
-        create_update_from_classification()
+        for subindustry_code in affected_codes:
+            update_subindustry_component(subindustry_code)
 
     return {
         "ok": True,

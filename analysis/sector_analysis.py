@@ -816,8 +816,14 @@ class SectorAnalysis:
             self._aggr_dataset['marcap'], self._aggr_dataset['opincome_ltm']
         )
 
-        # ffill and return
-        return self._aggr_dataset.replace([np.inf, -np.inf], np.nan).ffill().astype('float64')
+        # Forward-fill other metrics, but leave invalid PER observations as NaN.
+        dataset = self._aggr_dataset.replace([np.inf, -np.inf], np.nan)
+        non_per_columns = [
+            column for column in dataset.columns
+            if column not in {'PER_ltm', 'PER_qx4'}
+        ]
+        dataset[non_per_columns] = dataset[non_per_columns].ffill()
+        return dataset.astype('float64')
 
     def _prep_aggr_ma_plotdata(self):
         ma_plotdata = pd.DataFrame(

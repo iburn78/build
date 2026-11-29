@@ -15,7 +15,14 @@ from build.models.json_model import (
     LLM_Manager,
 )
 from build.models.segment import Segment
-from build.tools.tools import ListedCompany, df_krx, get_id, get_name, get_FN_GUIDE_url
+from build.tools.tools import (
+    ListedCompany,
+    delete_segment_classifications,
+    df_krx,
+    get_id,
+    get_name,
+    get_FN_GUIDE_url,
+)
 from build.models.settings import (
     PROFILES_DIR,
     PROFILE_NEWS_DIR,
@@ -116,7 +123,10 @@ class Business(InfoSection):
         default_factory=list,
         description="Brief outlook or recent direction for each segment, in segment order"
     )
-    create_segments: bool = False
+    create_segments: list[bool] = Field(
+        default_factory=lambda: [False] * MAX_SEGMENTS,
+        description="Whether to create and align each corresponding segment (A-E)",
+    )
     recomm_segs: bool = False
     key_products: list[str] = Field(
         default_factory=list,
@@ -126,6 +136,35 @@ class Business(InfoSection):
         default_factory=list,
         description="Direct competitors for each segment, in segment order; combine multiple names in one comma-separated string"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_segment_controls(cls, values):
+        if not isinstance(values, dict):
+            return values
+        values = dict(values)
+        controls = values.get("create_segments", [False] * MAX_SEGMENTS)
+        # Migrate the former all-or-nothing boolean setting.
+        if isinstance(controls, bool):
+            controls = [controls] * MAX_SEGMENTS
+        elif not isinstance(controls, (list, tuple)):
+            controls = []
+        controls = list(controls or [])[:MAX_SEGMENTS]
+        controls.extend([False] * (MAX_SEGMENTS - len(controls)))
+        shares = values.get("revenue_share") or []
+        segments = values.get("segments") or []
+        for index in range(MAX_SEGMENTS):
+            try:
+                below_threshold = float(shares[index]) < SEGMENT_MIN_REVENUE_SHARE
+            except (IndexError, TypeError, ValueError, OverflowError):
+                below_threshold = True
+            if (
+                index >= len(segments)
+                or below_threshold
+            ):
+                controls[index] = False
+        values["create_segments"] = controls
+        return values
 
     @model_validator(mode="after")
     def collapse_all_unknown_opmargins(self):
@@ -219,7 +258,7 @@ Rules:
         # Keep only the profile tag explicitly requested from the business model.
         bs.tags = "#지주" if "#지주" in (bs.tags or "") else ""
         bs.notes = ""
-        bs.create_segments = False
+        bs.create_segments = [False] * MAX_SEGMENTS
         bs.search_theme = PROFILE_SEARCH_THEME
         bs.updated = datetime.now().strftime("%Y-%m-%d %H:%M")
         bs.reviewed = False
@@ -327,18 +366,19 @@ class Profile(JsonModel):
 
     def _get_subitems(self):
         self._sub_items.clear()
-        if self.info_section.reviewed and self.info_section.create_segments:
+        if self.info_section.reviewed:
             # print(f"Creating or updating segments for profile {self.name}")
             for i, segment_name in enumerate(self.info_section.segments):
+                if (
+                    i >= len(self.info_section.create_segments)
+                    or not self.info_section.create_segments[i]
+                ):
+                    continue
                 id = chr(ord('A')+i) # 0 to A, 1 to B, etc
                 key = self.code + f'({id})'
 
                 revenue_share = self.info_section.revenue_share[i]
-                existing_segment_path = Segment._get_json_path_from_prefix(key)
-                if (
-                    revenue_share < SEGMENT_MIN_REVENUE_SHARE
-                    and existing_segment_path is None
-                ):
+                if revenue_share < SEGMENT_MIN_REVENUE_SHARE:
                     continue
 
                 opmargin = (
@@ -370,6 +410,22 @@ class Profile(JsonModel):
         paths = [p for p in self.DIR.glob("*.json") if p.name.startswith(self.key)]
         base = [self.get_json_path()] + [v.get_json_path() for v in self._sub_items.values()]
         to_remove = [p for p in paths if p not in base]
+        active_segment_keys = set(self._sub_items)
+        stale_segment_codes = []
+        for path in to_remove:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            segment_code = str(data.get("key", ""))
+            if (
+                data.get("profile_code") == self.code
+                and data.get("segment_name")
+                and segment_code not in active_segment_keys
+            ):
+                stale_segment_codes.append(segment_code)
+        delete_segment_classifications(stale_segment_codes)
+
         # Remove JSON, HTML, PNG, and other generated files.
         for p in to_remove:
             for _p in p.parent.glob(f"{p.stem}.*"):

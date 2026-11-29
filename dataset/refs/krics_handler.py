@@ -247,6 +247,7 @@ def create_structure_json(out_dir = OUT_DIR):
                 "code": subindustry_code,
                 "name": subindustry_name,
                 "definition": subindustry_definition,
+                "companies": [],
             })
 
     with open(CLASSIFICATION_STRUCTURE, "w", encoding="utf-8") as f:

@@ -1,6 +1,7 @@
 #!/bin/bash
 
 PROJECT_DIR="/Users/andy/projects/build"
+PROJECTS_DIR="/Users/andy/projects"
 VENV_DIR="$PROJECT_DIR/venv"
 LOG_DIR="$PROJECT_DIR/dataset/logs"
 LOG_FILE="$LOG_DIR/update_all_models.log"
@@ -11,6 +12,7 @@ mkdir -p "$LOG_DIR"
     printf '\n[%s] Starting update_all_models\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
     cd "$PROJECT_DIR" || exit 1
     source "$VENV_DIR/bin/activate" || exit 1
+    export PYTHONPATH="$PROJECTS_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
     printf '[%s] Running git pull\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
     git pull

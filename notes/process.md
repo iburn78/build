@@ -24,10 +24,10 @@ Each persisted model has a JSON file, an `info_section`, and optional generated 
 
 ## Profile and segment classification
 
-- `dataset/refs/krics_*/summary.pkl` is the working classification table. A profile or segment reassignment updates its `sector_group` and/or `classification` fields through `tools/tools.py`.
-- `dataset/refs/classification_structure.json` is the taxonomy tree and a synchronized member index. `sync_classification_structure()` refreshes each subindustry's `companies` from `summary.pkl`; do not edit the member lists in this JSON directly.
-- `dataset/update_all_models.py` reads the classification table to build taxonomy Components, and uses the JSON tree for taxonomy names and hierarchy. It also globs saved Profile, Component, and ValueChain JSON records to refresh existing/custom models.
-- Profile/segment page Class actions update the table and its JSON mirror, then rebuild taxonomy components/valuechains so member links follow the reassignment. Existing taxonomy components remain in the tree when emptied, with their membership cleared.
+- `dataset/refs/krics_*/summary.pkl` starts from the downloaded KRICS company lists and retains the company's downloaded `sector_group`, which scopes classification options. It is also a working mirror for profile/segment classifications and generated segment rows. Classification work uses a member assignment already in JSON or the pickle before generating a missing one, then writes model-generated updates to both files. Unclassified refresh skips codes no longer present in the current KRX listing, so retained delisted-company rows are not recreated.
+- `dataset/refs/classification_structure.json` stores taxonomy names, definitions, hierarchy, and each subindustry's `companies` member list. The member list is the source for Component and ValueChain refreshes and may be manually curated. Never regenerate all JSON member lists from `summary.pkl`.
+- `dataset/update_all_models.py` uses `summary.pkl` to find rows needing classification; it uses only JSON `companies` lists and hierarchy to build taxonomy Components and ValueChains. The JSON descriptions supply taxonomy context to the classification model.
+- Profile/segment classification updates change the matching member in both files without rebuilding other JSON lists. Deleting a segment removes its added row from the pickle and its code from JSON. Deleting a profile retains its downloaded pickle row but clears its `classification`, removes added segment rows, and removes the profile and segment codes from JSON.
 
 ## Creating or refreshing models
 
@@ -50,14 +50,14 @@ The common `JsonModel.get_item(key, **kwargs)` lifecycle is:
 4. If an existing file fails validation, try to recover its `info_section` only when that section has `reviewed: true`, then create a replacement using the supplied arguments. The current recovery path does not preserve the old `financials` object.
 5. If no file exists, create and save a new model.
 
-Loading a value chain populates its component sub-items. Loading a component resolves its listed-company profiles and segments. Profile segment reconciliation runs when the business information is reviewed and `create_segments` is enabled; obsolete profile-prefixed files are removed.
+Loading a value chain populates its component sub-items. Loading a component resolves its listed-company profiles and segments. Reviewed profiles create and align only the segments enabled by their A-E `create_segments` controls; controls below the revenue-share threshold are cleared, and obsolete profile-prefixed files are removed.
 
 ## Profile refresh
 
 - Overview content is fetched from FnGuide when its saved timestamp is at least 30 days old or invalid.
 - If the business information has not been reviewed, a language model regenerates it from the overview. Reviewed business information is retained.
 - News is crawled from Google News result links and selected local articles are summarized by a language model. News refreshes after the configured three-day threshold.
-- Segment files are created/reconciled only for reviewed profiles with `create_segments` enabled.
+- Segment files are created/reconciled only for reviewed profiles whose corresponding A-E `create_segments` control is enabled and whose revenue share meets the threshold.
 
 ## Financial analysis and artifacts
 
