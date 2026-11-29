@@ -23,7 +23,3 @@ mkdir -p "$LOG_DIR"
     fi
     exit 0
 } >> "$LOG_FILE" 2>&1
-
-
-# cron 
-# 00 02 * * * /Users/andy/projects/build/dataset/run_update_all_models.sh

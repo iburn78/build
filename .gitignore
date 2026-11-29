@@ -217,8 +217,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-
-# Etc
 .DS_Store
 
 # Scrapped data
