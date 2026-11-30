@@ -47,6 +47,7 @@ A result of `100` means the recent mean equals the baseline mean.
 
 ### `assess_data.alpha_beta`
 
+- For `from_start_date`, `base_period`, and `measure_period`, the benchmark is the KOSPI closing price (`kospi['Close']`); company market-cap returns are compared with KOSPI returns.
 - `alpha(%)` is the estimated daily excess return, expressed in percentage points.
 - `beta` is the dimensionless market sensitivity estimated from daily returns.
 - `from_start_date`, `base_period`, and `measure_period` contain estimates using the corresponding history windows.
