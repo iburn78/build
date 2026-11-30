@@ -26,7 +26,7 @@ FINANCIALS_UPDATE_PERIOD_HR = 0.5 # Hours
 # The HTML can still be regenerated if child financials changed or the HTML is missing.
 # The .md research file follows separate refresh logic, so it isn’t automatically regenerated just because the financial update period is zero.
 
-FORCE_FINANCIALS_REGENERATE = False
+FORCE_FINANCIALS_REGENERATE = True
 # if set to True, financials and PNG, HTML are regenerated, saves JSON with a new timestamp.
 # The .md research file follows separate refresh logic.
 
@@ -126,6 +126,7 @@ VALUECHAIN_LIST_SCOPES = [
 
 COLLAPSED_PATHS = {
     'meta', 
+    'shape.last_qtr',
     'assess_data.alpha_beta.from_start_date', 
     # 'shape.financials'
 }

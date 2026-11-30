@@ -68,12 +68,21 @@ A result of `100` means the recent mean equals the baseline mean.
 - Latest quarterly operating income meets the `higher(comp)` comparison.
 - The quarterly operating-income slope is positive.
 
-### Financial soundness
+### Operating-income growth flag
 
-`financially_sound` is true when either condition holds:
+`opincome_growth` is true when either condition holds:
 
 - `opincome.growth(%)` is at least `OPINCOME_GROWTH_PERCENT`.
 - Each of the latest four quarterly operating margins and the LTM operating margin is at least `OPMARGIN_THRESHOLD_PERCENT`.
+
+### Soundness
+
+`soundness` is true only when both latest-quarter statement ratios exceed their thresholds:
+
+- `liquid_ratio(%)` > `LIQUID_RATIO_THRESHOLD_PERCENT`.
+- `non_opincome_ratio(%)` > `NON_OPINCOME_THRESHOLD_PERCENT`.
+
+If either ratio is unavailable, `soundness` is false.
 
 ### Movement labels
 
@@ -104,7 +113,14 @@ Other combinations are labeled `-`.
 
 ### Categorization
 
-The final category is assigned as follows:
+The category is assigned from these inputs:
 
-- If both `basics` and `financially_sound` are true: `A` for Low PER, `B` for Mid PER, and `C` for High PER.
-- Otherwise: `D`.
+| Category | `basics` | `opincome_growth` | `PER_level` | `soundness` |
+| --- | --- | --- | --- | --- |
+| `A` | True | True | Low | True |
+| `B` | True | True | Low | False |
+| `B` | True | True | Mid | Any |
+| `C` | True | True | High or NA | Any |
+| `D` | Any | Any | Any | Any |
+
+This preserves the existing categories except that a former `A` becomes `B` when `soundness` is false.

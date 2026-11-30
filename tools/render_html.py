@@ -14,6 +14,7 @@ from markdown_it import MarkdownIt
 # can use full path or key_only
 DISPLAY_KEY_DICT = {
     "shape.financials": "financials (in unit)",
+    "shape.last_qtr": "last_qtr (in unit)",
     "-m_rank": "(rank)",
     "-r_rank": "(rank)",
     "-o_rank": "(rank)",
@@ -208,7 +209,8 @@ def _render_rows(
     if path == "assess_result":
         preferred_order = [
             "basics",
-            "financially_sound",
+            "opincome_growth",
+            "soundness",
             "PER_level",
             "category",
             "alpha_level",

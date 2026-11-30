@@ -48,6 +48,8 @@ PER_MED = 13.5
 VOLATILITY_THRESHOLD_PERCENT = 25
 AMOUNT_DAILY_THRESHOLD_PERCENT = 25 
 ALPHA_DAILY_THRESHOLD_PERCENT = 0.5  # alpha is stored in percentage points
+LIQUID_RATIO_THRESHOLD_PERCENT = 150
+NON_OPINCOME_THRESHOLD_PERCENT = -25
 
 _FR_QCOLS = sorted(c for c in fr_main_db.columns if 'Q' in c)
 _FR_QUARTER_MAP = {
@@ -69,6 +71,14 @@ def _per_ratio(marcap, opincome):
         return per.where(np.isfinite(per) & (per >= 0), np.nan)
     return per if np.isfinite(per) and per >= 0 else np.nan
 
+
+def _percent_ratio(numerator, denominator):
+    """Return a percentage ratio rounded to three significant digits."""
+    if pd.isna(numerator) or pd.isna(denominator) or denominator == 0:
+        return None
+    ratio = numerator / denominator * 100
+    return round_sig(ratio, n=3) if np.isfinite(ratio) else None
+
 @dataclass
 class FinancialsData:
     #  contains raw data for max period for a single key
@@ -81,6 +91,7 @@ class FinancialsData:
 
     # quarterly revenue and opincome data
     fr_data: pd.DataFrame | None = None
+    last_qtr_fs: pd.Series | None = None
 
     unit: float = DEFAULT_KRW_UNIT
     adjuster: object | None = None
@@ -88,8 +99,29 @@ class FinancialsData:
     # Per-process cache of raw, unadjusted data frames. Segment adjustments are
     # applied only to copies so they cannot contaminate other uses of the same
     # company's underlying financial data.
-    _raw_data_cache: ClassVar[dict[tuple[str, float, object], tuple[pd.DataFrame, pd.DataFrame]]] = {}
+    _raw_data_cache: ClassVar[
+        dict[tuple[str, float, object], tuple[pd.DataFrame, pd.DataFrame, pd.Series | None]]
+    ] = {}
     _raw_data_lock: ClassVar[RLock] = RLock()
+
+    @staticmethod
+    def _sum_last_qtr_fs(fd_list):
+        statements = [
+            fd.last_qtr_fs
+            for fd in fd_list
+            if fd.last_qtr_fs is not None
+        ]
+        if not statements:
+            return None
+        periods = {str(statement.name) for statement in statements if statement.name is not None}
+        period = (
+            "mixed"
+            if "mixed" in periods or len(periods) > 1
+            else next(iter(periods), None)
+        )
+        result = pd.concat(statements, axis=1).sum(axis=1, min_count=1)
+        result.name = period
+        return result
 
     @classmethod
     def aggregate(cls, key, fd_list):
@@ -102,6 +134,7 @@ class FinancialsData:
         result.time = pd.Timestamp.now()
         result.ma_data = add_dfs([fd.ma_data for fd in fd_list], fill=True)
         result.fr_data = add_dfs([fd.fr_data for fd in fd_list], fill=True)
+        result.last_qtr_fs = cls._sum_last_qtr_fs(fd_list)
         result.unit = fd_list[0].unit
         result.adjuster = None
         result.code, result.id = get_id(key)
@@ -113,10 +146,13 @@ class FinancialsData:
         self.time = pd.Timestamp.now()
         # Only adjusted series are mutated by adjust_data(). Unadjusted profile
         # data can safely share the cached frames throughout this analysis run.
-        self.ma_data, self.fr_data = self._get_raw_data(copy=self.id is not None)
+        self.ma_data, self.fr_data, self.last_qtr_fs = self._get_raw_data(copy=self.id is not None)
         self.adjust_data()
 
-    def _get_raw_data(self, copy: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def _get_raw_data(
+        self,
+        copy: bool = True,
+    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series | None]:
         now = datetime.now()
         # Market-open handling excludes today's partial data. Include that
         # decision in the key so a long-running process doesn't reuse a frame
@@ -131,10 +167,12 @@ class FinancialsData:
                 for old_key in list(self._raw_data_cache):
                     if old_key[2][0] != now.date():
                         del self._raw_data_cache[old_key]
-                frames = (self._build_ma_data(now), self._build_fr_data())
+                fr_data, last_qtr_fs = self._build_fr_data()
+                frames = (self._build_ma_data(now), fr_data, last_qtr_fs)
                 self._raw_data_cache[cache_key] = frames
             if copy:
-                return frames[0].copy(), frames[1].copy()
+                last_qtr_fs = frames[2].copy() if frames[2] is not None else None
+                return frames[0].copy(), frames[1].copy(), last_qtr_fs
             return frames
 
     def get_ma_data(self):
@@ -174,6 +212,19 @@ class FinancialsData:
 
     def _build_fr_data(self):
         fr_target = fr_main_db.loc[fr_main_db['code'] == self.code]
+        last_qtr_fs = None
+        latest_col = next(
+            (c for c in reversed(_FR_QCOLS) if fr_target[c].notna().any()),
+            None
+        )
+        if latest_col is not None:
+            cfs_last = fr_target.loc[fr_target['fs_div'] == 'CFS', latest_col]
+            statement_type = 'CFS' if cfs_last.notna().any() else 'OFS'
+            last_qtr_fs = (
+                fr_target.loc[fr_target['fs_div'] == statement_type, ['account', latest_col]]
+                .drop_duplicates('account', keep='first')
+                .set_index('account')[latest_col]
+            ) / self.unit
 
         cfs = fr_target.loc[fr_target['fs_div'] == 'CFS']
         ofs = fr_target.loc[fr_target['fs_div'] == 'OFS']
@@ -208,7 +259,7 @@ class FinancialsData:
             'opincome_qtr': row_o,
         }, dtype=np.float64)
 
-        return fr_data.ffill()
+        return fr_data.ffill(), last_qtr_fs
 
     @classmethod
     def dedupe_fds(cls, fd_list):
@@ -236,6 +287,8 @@ class FinancialsData:
         self.fr_data['revenue_qtr'] = self.fr_data['revenue_qtr']*self.adjuster.revenue_share
         self.fr_data['opincome_qtr'] = self.fr_data['revenue_qtr']*self.adjuster.opmargin
         self.ma_data = self.ma_data*self.adjuster.marcap_share
+        if self.last_qtr_fs is not None:
+            self.last_qtr_fs = self.last_qtr_fs * self.adjuster.revenue_share
 
 
 class SectorAnalysis: 
@@ -245,6 +298,7 @@ class SectorAnalysis:
         self.shape = {}
         self.assess_data = {}
         self.assess_result = {}
+        self.last_qtr_fs: pd.Series | None = None
 
         self.financials = {}
         self._subitems_financials_processed = []
@@ -270,7 +324,7 @@ class SectorAnalysis:
         _endkeys = [fd.key for fd in fd_list]
         self.endkey_list_str = "[" + ", ".join(_endkeys[:4] + (["..."] if len(_endkeys) > 4 else [])) + "]"
 
-        self._build_shape() 
+        self._build_shape(fd_list)
         if self._build_assess_data():
             self._perform_assess()
 
@@ -408,7 +462,7 @@ class SectorAnalysis:
             - higher(comp) (and)
             - slope > 0
         
-        - financially_sound: True
+        - opincome_growth: True
             - opincome.growth(%) >= OPINCOME_GROWTH_PERCENT (or)
             - 최근 4개 분기 이익률과 LTM 이익률 모두 >= OPMARGIN_THRESHOLD_PERCENT
         
@@ -430,21 +484,31 @@ class SectorAnalysis:
             - indplot_long, indplot_short: 각 기간 동안 individual item의 일별 Marcap 수익률을 Marcap 합계의 수익률에 대비하여 계산
                 * profile/segment level dedupe 수행하지 않은 단순 sum
 
-        - category: 
-            if basics and finantially_sound: 
-                PER_level Low: A
-                PER_level Mid: B
-                PER_level High: C
-            else: D
+        - soundness: both latest-quarter FS ratios exceed their thresholds
+
+        - category:
+            basics and opincome_growth are required; Low PER is A when soundness
+            is true and B otherwise, Mid PER is B, High/other PER is C, else D
     '''
 
-    def _build_shape(self):  
+    def _build_shape(self, fd_list):
         self.shape['financials'] = {}
         self.shape['financials']['marcap'] = round_sig(self.ma_data.iat[-1,0])
         self.shape['financials']['revenue_ltm'] = round_sig(self.fr_data[-4:].sum().iat[0], na_to_zero=True)
         self.shape['financials']['opincome_ltm'] = round_sig(self.fr_data[-4:].sum().iat[1], na_to_zero=True)
         self.shape['financials']['revenue_qtr'] = round_sig(self.fr_data.iat[-1, 0], na_to_zero=True)
         self.shape['financials']['opincome_qtr'] = round_sig(self.fr_data.iat[-1, 1], na_to_zero=True)
+        self.last_qtr_fs = FinancialsData._sum_last_qtr_fs(fd_list)
+        self.shape['last_qtr'] = {}
+        if self.last_qtr_fs is not None:
+            self.shape['last_qtr']['last_qtr'] = self.last_qtr_fs.name
+            for account, value in self.last_qtr_fs.items():
+                rounded = round_sig(value, n=3)
+                self.shape['last_qtr'][str(account)] = (
+                    rounded
+                    if pd.notna(rounded) and np.isfinite(rounded)
+                    else None
+                )
 
     def _build_assess_data(self):  
         if self.is_index: 
@@ -557,6 +621,21 @@ class SectorAnalysis:
             alpha_beta['indplot_long'] = {'alpha(%)': None, 'beta': None}
             alpha_beta['indplot_short'] = {'alpha(%)': None, 'beta': None}
         res['alpha_beta'] = alpha_beta
+
+        # Measure short-term liquidity and the share of operating income from
+        # non-operating sources using the latest reported statement.
+        fs = self.last_qtr_fs if self.last_qtr_fs is not None else pd.Series(dtype=float)
+        liquid_assets = fs.get('liquid_assets', np.nan)
+        liquid_debts = fs.get('liquid_debts', np.nan)
+        profit_before_tax = fs.get('profit_before_tax', np.nan)
+        operating_income = fs.get('operating_income', np.nan)
+        res['fs_analysis'] = {
+            'liquid_ratio(%)': _percent_ratio(liquid_assets, liquid_debts),
+            'non_opincome_ratio(%)': _percent_ratio(
+                profit_before_tax - operating_income,
+                operating_income,
+            ) if pd.notna(profit_before_tax) and pd.notna(operating_income) else None,
+        }
         self.assess_data = res
 
         return True
@@ -567,13 +646,26 @@ class SectorAnalysis:
         if oh['positive_ltm'] and oh['higher(comp)'] and oh['slope'] > 0:
             basics = True
 
-        financially_sound = False
+        opincome_growth = False
         if oh['growth(%)'] >= OPINCOME_GROWTH_PERCENT: 
-            financially_sound = True
+            opincome_growth = True
 
         om = list(self.assess_data['opmargin(%)'].values())[-5:]
         if len(om) == 5 and all(np.isfinite(x) and x >= OPMARGIN_THRESHOLD_PERCENT for x in om):
-            financially_sound = True
+            opincome_growth = True
+
+        fs_analysis = self.assess_data.get('fs_analysis', {})
+        liquid_ratio = fs_analysis.get('liquid_ratio(%)')
+        non_opincome_ratio = fs_analysis.get('non_opincome_ratio(%)')
+        # Require liquidity coverage and limit losses from non-operating items.
+        soundness = bool(
+            liquid_ratio is not None
+            and non_opincome_ratio is not None
+            and np.isfinite(liquid_ratio)
+            and np.isfinite(non_opincome_ratio)
+            and liquid_ratio > LIQUID_RATIO_THRESHOLD_PERCENT
+            and non_opincome_ratio > NON_OPINCOME_THRESHOLD_PERCENT
+        )
 
         # PER_level
         per = self.assess_data['PER']
@@ -613,19 +705,20 @@ class SectorAnalysis:
         # --------------------------------------------
         # categorization
         # --------------------------------------------
-        if basics and financially_sound:
-            if PER_level == 'Low':
-                category = 'A'
-            elif PER_level == 'Mid': 
-                category = 'B'
-            else: 
-                category = 'C'
-        else: 
+        if not (basics and opincome_growth):
             category = 'D'
+        elif PER_level == 'Low':
+            # Soundness promotes the existing A condition; otherwise it is B.
+            category = 'A' if soundness else 'B'
+        elif PER_level == 'Mid':
+            category = 'B'
+        else:
+            category = 'C'
 
         self.assess_result = {
             'basics': basics,
-            'financially_sound': financially_sound,
+            'opincome_growth': opincome_growth,
+            'soundness': soundness,
             'PER_level': PER_level,
             'category': category,
             'alpha_level': alpha_level,

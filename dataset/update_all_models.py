@@ -1,4 +1,5 @@
 import json
+import random
 import re
 import sys
 from contextlib import contextmanager
@@ -23,6 +24,19 @@ from build.tools.tools import (
     sector_structure,
 )
 from tqdm import tqdm
+
+
+def _progress(iterable, *, total=None):
+    """Show progress interactively; keep redirected cron logs free of bars."""
+    return tqdm(
+        iterable,
+        total=total,
+        colour="#404040",
+        disable=not sys.stderr.isatty(),
+        mininterval=1.0,
+        dynamic_ncols=True,
+    )
+
 
 @contextmanager
 def _cache_model_items_for_run():
@@ -61,7 +75,7 @@ def _cache_model_items_for_run():
                 setattr(model_class, "get_item", descriptor)
 
 
-def update_profiles() -> None:
+def update_profiles(randomize: bool = True) -> None:
     profile_items = []
     for path in sorted(PROFILES_DIR.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -72,10 +86,13 @@ def update_profiles() -> None:
             continue
         profile_items.append(data['key'])
 
+    if randomize:
+        random.shuffle(profile_items)
+
     total = len(profile_items)
     print(f"Profiles to check: {total}", file=sys.stderr, flush=True)
 
-    for key in tqdm(profile_items, colour='#404040', total=total):
+    for key in _progress(profile_items, total=total):
         Profile.get_item(key)
 
 
@@ -110,7 +127,7 @@ def update_unclassified_profiles() -> None:
             flush=True,
         )
     total = len(profile_keys)
-    for key in tqdm(profile_keys, colour='#404040', total=total):
+    for key in _progress(profile_keys, total=total):
         try:
             Profile.get_item(key)
             segment_keys = [
@@ -136,7 +153,7 @@ def update_components() -> None:
     total = len(paths)
     print(f"Components to check: {total}", file=sys.stderr, flush=True)
 
-    for path in tqdm(paths, colour='#404040', total=total):
+    for path in _progress(paths, total=total):
         data = json.loads(path.read_text(encoding="utf-8"))
         Component.get_item(data["key"])
 
@@ -146,7 +163,7 @@ def update_valuechains() -> None:
     total = len(paths)
     print(f"Valuechains to check: {total}", file=sys.stderr, flush=True)
 
-    for path in tqdm(paths, colour='#404040', total=total):
+    for path in _progress(paths, total=total):
         data = json.loads(path.read_text(encoding="utf-8"))
         ValueChain.get_item(data["key"])
 
@@ -239,7 +256,7 @@ def create_update_from_classification() -> None:
             flush=True,
         )
         group_valuechains = []
-        for group in tqdm(sector.get("groups", []), colour='#404040', total = len(sector.get("groups", []))):
+        for group in _progress(sector.get("groups", []), total=len(sector.get("groups", []))):
             industry_valuechains = []
             group_name = f"{group['code']} {group['name']['ko']}"
             for industry in group.get("industries", []):
