@@ -2,6 +2,7 @@ import json
 import random
 import re
 import sys
+from threading import Event, Thread
 from contextlib import contextmanager
 import pandas as pd
 from build.models.profile import Profile
@@ -36,6 +37,41 @@ def _progress(iterable, *, total=None):
         mininterval=1.0,
         dynamic_ncols=True,
     )
+
+
+@contextmanager
+def _heartbeat(interval_seconds=15):
+    """Emit periodic dots in redirected logs while a long phase is running."""
+    if sys.stderr.isatty():
+        yield
+        return
+
+    stop = Event()
+    emitted = Event()
+
+    def report():
+        while not stop.wait(interval_seconds):
+            sys.stderr.write(".")
+            sys.stderr.flush()
+            emitted.set()
+
+    worker = Thread(target=report, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join()
+        if emitted.is_set():
+            sys.stderr.write("\n")
+            sys.stderr.flush()
+
+
+def _run_phase(name, callback):
+    print(f"{name} started (log heartbeat: one dot every 15s)", file=sys.stderr, flush=True)
+    with _heartbeat():
+        callback()
+    print(f"{name} finished", file=sys.stderr, flush=True)
 
 
 @contextmanager
@@ -402,12 +438,11 @@ def update_subindustry_component(subindustry_code: str) -> None:
 
 if __name__ == "__main__":
     with _cache_model_items_for_run():
-        update_unclassified_profiles()
-
-        update_profiles()
-        create_update_from_classification()
+        _run_phase("Unclassified profile refresh", update_unclassified_profiles)
+        _run_phase("Profile refresh", update_profiles)
+        _run_phase("Classification model refresh", create_update_from_classification)
 
         # update custom models
-        update_components() # reuses profiles/segments updated in the first pass
-        update_valuechains() # reuses components updated in the second pass
+        _run_phase("Component refresh", update_components) # reuses profiles/segments from the first pass
+        _run_phase("Valuechain refresh", update_valuechains) # reuses components from the second pass
 
