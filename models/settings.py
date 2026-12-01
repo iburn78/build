@@ -32,7 +32,7 @@ FORCE_FINANCIALS_REGENERATE = False
 
 # news
 NEWS_CUTOFF_MONTHS = 6 # Maximum age of Google News search results; not a freshness target.
-NEWS_REFRESH_THRES = 7 # business days (excl. weekends and KR holidays) - applied to components and valuechains
+NEWS_REFRESH_THRES = 12 # business days (excl. weekends and KR holidays) - applied to components and valuechains
 NEWS_REFRESH_THRES_HIGH_MARCAP = 5 # business days - to profiles and segments
 NEWS_REFRESH_THRES_LOW_MARCAP = 12 
 NEWS_REFRESH_THRES_MARCAP = 1e12 # KRW; financials marcap is scaled by meta.unit
