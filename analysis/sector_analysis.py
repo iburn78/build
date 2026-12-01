@@ -734,6 +734,43 @@ class SectorAnalysis:
         if not subitems_financials:
             return
 
+        # A component or value chain can be present before it has any usable
+        # financial series. Keep it in the child list, but exclude it from
+        # share and rank calculations that require shape.financials.
+        analyzable_subitems = []
+        for sf in subitems_financials:
+            if not isinstance(sf, dict):
+                continue
+            shape = sf.get('shape')
+            financials = shape.get('financials') if isinstance(shape, dict) else None
+            meta = sf.get('meta')
+            if not isinstance(financials, dict) or not isinstance(meta, dict):
+                continue
+            values = (
+                financials.get('marcap'),
+                financials.get('revenue_qtr'),
+                financials.get('opincome_qtr'),
+                meta.get('unit'),
+            )
+            if not all(
+                isinstance(value, (int, float, np.number)) and np.isfinite(value)
+                for value in values
+            ):
+                continue
+            analyzable_subitems.append(sf)
+
+        if not analyzable_subitems:
+            self.shape['share'] = {
+                'marcap(%)': '-',
+                '-m_rank': '-',
+                'revenue_qtr(%)': '-',
+                '-r_rank': '-',
+                'opincome_qtr(%)': '-',
+                '-o_rank': '-',
+            }
+            self._subitems_financials_processed = subitems_financials
+            return
+
         # Parent sector
         self.shape['share'] = {
             'marcap(%)': '-',
@@ -747,17 +784,17 @@ class SectorAnalysis:
         # Collect raw financial values
         marcaps = [
             sf['shape']['financials']['marcap'] * sf['meta']['unit']
-            for sf in subitems_financials
+            for sf in analyzable_subitems
         ]
 
         revenues = [
             sf['shape']['financials']['revenue_qtr'] * sf['meta']['unit']
-            for sf in subitems_financials
+            for sf in analyzable_subitems
         ]
 
         opincomes = [
             sf['shape']['financials']['opincome_qtr'] * sf['meta']['unit']
-            for sf in subitems_financials
+            for sf in analyzable_subitems
         ]
 
         # Ranking: include negative values
@@ -793,7 +830,7 @@ class SectorAnalysis:
         total_opincome = sum(positive_opincomes)
 
         # Populate each sub-sector
-        for i, sf in enumerate(subitems_financials):
+        for i, sf in enumerate(analyzable_subitems):
 
             marcap = marcaps[i]
             revenue = revenues[i]

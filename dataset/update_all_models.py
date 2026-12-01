@@ -90,8 +90,6 @@ def _cache_model_items_for_run():
         def make_cached_get_item(cls, original):
             def cached_get_item(model_cls, key, *args, **kwargs):
                 normalized_key = str(key).strip()
-                if model_cls is Profile:
-                    normalized_key = re.sub(r"\([A-Za-z]\)$", "", normalized_key)
                 cache_key = (model_cls, normalized_key.casefold())
                 if cache_key not in cache:
                     cache[cache_key] = original(key, *args, **kwargs)
@@ -275,9 +273,46 @@ def _rename_taxonomy_model_by_code(
     return True
 
 
-def create_update_from_classification() -> None:
-    """Create taxonomy components and nested value chains from the structure JSON."""
+def create_update_from_classification(target: str | None = None) -> None:
+    """Create taxonomy components/value chains, optionally limited to a code prefix."""
     reload_classification_structure()
+    target = str(target).strip() if target is not None else None
+    if target == "":
+        target = None
+
+    def in_target_scope(code: str) -> bool:
+        code = str(code).strip()
+        return target is None or code.startswith(target) or target.startswith(code)
+
+    if target is not None:
+        known_codes = {
+            str(node.get("code", "")).strip()
+            for sector in sector_structure.get("sectors", [])
+            for node in [sector]
+        }
+        known_codes.update(
+            str(node.get("code", "")).strip()
+            for sector in sector_structure.get("sectors", [])
+            for group in sector.get("groups", [])
+            for node in [group]
+        )
+        known_codes.update(
+            str(node.get("code", "")).strip()
+            for sector in sector_structure.get("sectors", [])
+            for group in sector.get("groups", [])
+            for industry in group.get("industries", [])
+            for node in [industry]
+        )
+        known_codes.update(
+            str(node.get("code", "")).strip()
+            for sector in sector_structure.get("sectors", [])
+            for group in sector.get("groups", [])
+            for industry in group.get("industries", [])
+            for node in industry.get("subindustries", [])
+        )
+        if not any(code and code.startswith(target) for code in known_codes):
+            raise ValueError(f"No classification codes match target prefix: {target}")
+
     component_model_index = _index_taxonomy_models(Component)
     valuechain_model_index = _index_taxonomy_models(ValueChain)
     print(
@@ -286,6 +321,8 @@ def create_update_from_classification() -> None:
         flush=True,
     )
     for sector in sector_structure.get("sectors", []):
+        if not in_target_scope(sector.get("code", "")):
+            continue
         print(
             f"sector {sector['name']['ko']} ({sector['code']}):", 
             file=sys.stderr,
@@ -293,28 +330,24 @@ def create_update_from_classification() -> None:
         )
         group_valuechains = []
         for group in _progress(sector.get("groups", []), total=len(sector.get("groups", []))):
+            if not in_target_scope(group.get("code", "")):
+                continue
             industry_valuechains = []
             group_name = f"{group['code']} {group['name']['ko']}"
             for industry in group.get("industries", []):
+                if not in_target_scope(industry.get("code", "")):
+                    continue
                 industry_components = []
                 for subindustry in industry.get("subindustries", []):
                     subindustry_code = str(subindustry.get("code", ""))
+                    if not in_target_scope(subindustry_code):
+                        continue
                     member_codes = sorted({
                         str(code).strip()
                         for code in subindustry.get("companies", [])
                         if str(code).strip()
                     })
-                    # A profile and its segment rows can share a leaf; represent
-                    # that issuer through its segment rows only.
-                    segment_parents = {
-                        code.rsplit("(", 1)[0]
-                        for code in member_codes
-                        if re.search(r"\([A-Za-z]\)$", code)
-                    }
-                    member_codes = [
-                        code for code in member_codes
-                        if re.search(r"\([A-Za-z]\)$", code) or code not in segment_parents
-                    ]
+                    member_codes = _normalize_classification_member_codes(member_codes)
                     component_name = f"{subindustry_code} {subindustry['name']['ko']}"
                     component_path = COMPONENTS_DIR / f"{sanitized_filename(component_name)}.json"
                     component_renamed = _rename_taxonomy_model_by_code(
@@ -341,52 +374,56 @@ def create_update_from_classification() -> None:
                 if not industry_components:
                     continue
                 industry_name = f"{industry['code']} {industry['name']['ko']}"
-                industry_renamed = _rename_taxonomy_model_by_code(
-                    ValueChain,
-                    valuechain_model_index,
-                    str(industry["code"]),
-                    industry_name,
-                    VALUECHAIN_NEWS_DIR,
-                )
-                industry_valuechain = ValueChain.get_item(
-                    industry_name,
-                    components=industry_components,
-                    valuechains=[],
-                    _exact_key_only=True,
-                )
-                if industry_renamed:
-                    industry_valuechain.create_html()
-                industry_valuechains.append(industry_valuechain)
+                if target is None or str(industry.get("code", "")).startswith(target):
+                    industry_renamed = _rename_taxonomy_model_by_code(
+                        ValueChain,
+                        valuechain_model_index,
+                        str(industry["code"]),
+                        industry_name,
+                        VALUECHAIN_NEWS_DIR,
+                    )
+                    industry_valuechain = ValueChain.get_item(
+                        industry_name,
+                        components=industry_components,
+                        valuechains=[],
+                        _exact_key_only=True,
+                    )
+                    if industry_renamed:
+                        industry_valuechain.create_html()
+                    industry_valuechains.append(industry_valuechain)
 
             if not industry_valuechains:
                 continue
-            group_valuechain = ValueChain.get_item(
-                group_name,
-                components=[],
-                valuechains=industry_valuechains,
-                _exact_key_only=True,
-            )
-            group_valuechains.append(group_valuechain)
+            if target is None or str(group.get("code", "")).startswith(target):
+                group_valuechain = ValueChain.get_item(
+                    group_name,
+                    components=[],
+                    valuechains=industry_valuechains,
+                    _exact_key_only=True,
+                )
+                group_valuechains.append(group_valuechain)
 
         if not group_valuechains:
             continue
         sector_name = f"{sector['code']} {sector['name']['ko']}"
-        ValueChain.get_item(
-            sector_name,
-            components=[],
-            valuechains=group_valuechains,
-            _exact_key_only=True,
-        )
+        if target is None or str(sector.get("code", "")).startswith(target):
+            ValueChain.get_item(
+                sector_name,
+                components=[],
+                valuechains=group_valuechains,
+                _exact_key_only=True,
+            )
 
-    # creating all including valuechain: 0 KRX
-    sector_keys = [
-        f"{sector['code']} {sector['name']['ko']}"
-        for sector in sector_structure.get("sectors", [])
-    ]
-    ValueChain.get_item(
-        key="0 KRX",
-        valuechain_keys=sector_keys,
-    )
+    if target is None:
+        # creating all including valuechain: 0 KRX
+        sector_keys = [
+            f"{sector['code']} {sector['name']['ko']}"
+            for sector in sector_structure.get("sectors", [])
+        ]
+        ValueChain.get_item(
+            key="0 KRX",
+            valuechain_keys=sector_keys,
+        )
 
 
 def update_subindustry_component(subindustry_code: str) -> None:
@@ -414,15 +451,7 @@ def update_subindustry_component(subindustry_code: str) -> None:
         for member_code in subindustry.get("companies", [])
         if str(member_code).strip()
     })
-    segment_parents = {
-        code.rsplit("(", 1)[0]
-        for code in member_codes
-        if re.search(r"\([A-Za-z]\)$", code)
-    }
-    member_codes = [
-        code for code in member_codes
-        if re.search(r"\([A-Za-z]\)$", code) or code not in segment_parents
-    ]
+    member_codes = _normalize_classification_member_codes(member_codes)
 
     if not member_codes and not component_path.is_file():
         return
@@ -436,9 +465,26 @@ def update_subindustry_component(subindustry_code: str) -> None:
     )
 
 
+def _normalize_classification_member_codes(member_codes: list[str]) -> list[str]:
+    """Use co-located segment members instead of their whole-company profile."""
+    segment_parent_codes = {
+        code.rsplit("(", 1)[0]
+        for code in member_codes
+        if re.search(r"\([A-Za-z]\)$", code)
+    }
+    return [
+        code for code in member_codes
+        if re.search(r"\([A-Za-z]\)$", code)
+        or code not in segment_parent_codes
+    ]
+
+
 if __name__ == "__main__":
     with _cache_model_items_for_run():
-        _run_phase("Unclassified profile refresh", update_unclassified_profiles)
+        # new downloaded classification handling
+        # _run_phase("Unclassified profile refresh", update_unclassified_profiles)
+
+        # refreshing classifications
         _run_phase("Profile refresh", update_profiles)
         _run_phase("Classification model refresh", create_update_from_classification)
 
@@ -446,3 +492,5 @@ if __name__ == "__main__":
         _run_phase("Component refresh", update_components) # reuses profiles/segments from the first pass
         _run_phase("Valuechain refresh", update_valuechains) # reuses components from the second pass
 
+        # targeted runs
+        # create_update_from_classification(target='721')
