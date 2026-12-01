@@ -89,7 +89,7 @@ def _cache_model_items_for_run():
 
         def make_cached_get_item(cls, original):
             def cached_get_item(model_cls, key, *args, **kwargs):
-                normalized_key = str(key).strip()
+                normalized_key = sanitized_filename(str(key).strip()).casefold()
                 cache_key = (model_cls, normalized_key.casefold())
                 if cache_key not in cache:
                     cache[cache_key] = original(key, *args, **kwargs)
@@ -112,13 +112,19 @@ def _cache_model_items_for_run():
 def update_profiles(randomize: bool = True) -> None:
     profile_items = []
     for path in sorted(PROFILES_DIR.glob("*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
         # Segment JSONs live in PROFILES_DIR too. Profile.get_item(segment_key)
         # resolves back to the parent profile and rebuilds every segment, so
         # processing those files here repeats the same work.
-        if "profile_code" in data and "segment_name" in data:
+        if re.match(r"^[A-Za-z0-9]{6}\([A-Za-z]\)_", path.stem):
             continue
-        profile_items.append(data['key'])
+        filename_key = path.stem.split("_", 1)[0]
+        if re.fullmatch(r"[A-Za-z0-9]{6}", filename_key):
+            profile_items.append(filename_key)
+        else:
+            # Keep compatibility with older or custom profile filenames.
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not ("profile_code" in data and "segment_name" in data):
+                profile_items.append(data["key"])
 
     if randomize:
         random.shuffle(profile_items)
@@ -141,17 +147,29 @@ def update_unclassified_profiles() -> None:
         for code in df_krx.index
         if str(code).strip().isdigit()
     }
-    profile_keys = sorted({
-        re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip())
-        for member_code, classification in df_sector["classification"].items()
-        if (
-            pd.isna(classification)
-            or not str(classification).strip()
-            or str(classification).strip().lower() == "nan"
+    def classification_missing(value) -> bool:
+        return (
+            pd.isna(value)
+            or not str(value).strip()
+            or str(value).strip().lower() == "nan"
         )
-        and str(member_code).strip()
-        and re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip()).zfill(6) in listed_codes
-    })
+
+    profile_keys = set()
+    segment_keys_by_parent = {}
+    for member_code, classification in df_sector["classification"].items():
+        member_code = str(member_code).strip()
+        segment_match = re.search(r"\([A-Za-z]\)$", member_code)
+        parent_code = re.sub(r"\([A-Za-z]\)$", "", member_code)
+        if segment_match:
+            segment_keys_by_parent.setdefault(parent_code, []).append(member_code)
+        if (
+            classification_missing(classification)
+            and parent_code
+            and parent_code.zfill(6) in listed_codes
+        ):
+            profile_keys.add(parent_code)
+
+    profile_keys = sorted(profile_keys)
     if not profile_keys:
         return
     else: 
@@ -164,18 +182,12 @@ def update_unclassified_profiles() -> None:
     for key in _progress(profile_keys, total=total):
         try:
             Profile.get_item(key)
-            segment_keys = [
-                str(member_code).strip()
-                for member_code, classification in df_sector["classification"].items()
-                if re.sub(r"\([A-Za-z]\)$", "", str(member_code).strip()) == key
-                and re.search(r"\([A-Za-z]\)$", str(member_code).strip())
-                and (
-                    pd.isna(classification)
-                    or not str(classification).strip()
-                    or str(classification).strip().lower() == "nan"
-                )
-            ]
-            for segment_key in segment_keys:
+            for segment_key in segment_keys_by_parent.get(key, []):
+                if (
+                    segment_key not in df_sector.index
+                    or not classification_missing(df_sector.at[segment_key, "classification"])
+                ):
+                    continue
                 if Segment._get_json_path_from_prefix(segment_key) is not None:
                     Segment.get_item(segment_key)
         except Exception as error:
@@ -188,8 +200,7 @@ def update_components() -> None:
     print(f"Components to check: {total}", file=sys.stderr, flush=True)
 
     for path in _progress(paths, total=total):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        Component.get_item(data["key"])
+        Component.get_item(path.stem, _exact_key_only=True)
 
 
 def update_valuechains() -> None:
@@ -198,8 +209,7 @@ def update_valuechains() -> None:
     print(f"Valuechains to check: {total}", file=sys.stderr, flush=True)
 
     for path in _progress(paths, total=total):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        ValueChain.get_item(data["key"])
+        ValueChain.get_item(path.stem, _exact_key_only=True)
 
 
 def _index_taxonomy_models(model_class):

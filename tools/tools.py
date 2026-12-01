@@ -76,33 +76,45 @@ def get_structure_member_subindustry(member_code: str) -> str | None:
 
 def _set_classification_structure_member(member_code: str, classification_code: str | None) -> None:
     """Update one member in JSON without replacing manually curated memberships."""
+    _set_classification_structure_members({member_code: classification_code})
+
+
+def _set_classification_structure_members(assignments: dict[str, str | None]) -> None:
+    """Apply a batch of membership changes with one taxonomy read and write."""
     reload_classification_structure()
-    member_code = str(member_code).strip()
-    classification_code = str(classification_code).strip() if classification_code else None
-    target = None
+    normalized = {
+        str(member_code).strip(): str(classification_code).strip() if classification_code else None
+        for member_code, classification_code in assignments.items()
+        if str(member_code).strip()
+    }
+    targets = {}
+    changed = False
     for subindustry in _subindustries():
+        subindustry_code = str(subindustry.get("code", "")).strip()
         raw_companies = subindustry.get("companies")
         if not isinstance(raw_companies, list):
             raw_companies = []
-        contains_member = any(
-            str(code).strip() == member_code for code in raw_companies
-        )
-        companies = [
-            str(code).strip()
-            for code in raw_companies
-            if str(code).strip() != member_code
-        ]
-        if classification_code and str(subindustry.get("code", "")).strip() == classification_code:
-            target = subindustry
-            companies.append(member_code)
-        if contains_member or target is subindustry:
-            subindustry["companies"] = sorted(set(companies))
+        companies = {str(code).strip() for code in raw_companies}
+        updated = companies - normalized.keys()
+        for member_code, classification_code in normalized.items():
+            if classification_code == subindustry_code:
+                targets[classification_code] = subindustry
+                updated.add(member_code)
+        if updated != companies:
+            subindustry["companies"] = sorted(updated)
+            changed = True
 
-    if classification_code and target is None:
+    missing_targets = {
+        code for code in normalized.values()
+        if code and code not in targets
+    }
+    if missing_targets:
+        missing_code = sorted(missing_targets)[0]
         raise ValueError(
-            f"Subindustry {classification_code} is missing from {CLASSIFICATION_STRUCTURE}"
+            f"Subindustry {missing_code} is missing from {CLASSIFICATION_STRUCTURE}"
         )
-    _save_classification_structure()
+    if changed:
+        _save_classification_structure()
 
 
 def _save_df_sector() -> None:
@@ -127,8 +139,7 @@ def delete_segment_classifications(segment_codes: list[str]) -> None:
         if present_codes:
             df_sector.drop(index=present_codes, inplace=True)
             _save_df_sector()
-        for code in segment_codes:
-            _set_classification_structure_member(code, None)
+        _set_classification_structure_members({code: None for code in segment_codes})
 
 
 def delete_profile_classifications(stock_code: str) -> None:
@@ -150,8 +161,9 @@ def delete_profile_classifications(stock_code: str) -> None:
             df_sector.at[stock_code, "classification"] = pd.NA
         _save_df_sector()
 
-    for code in [stock_code, *segment_codes]:
-        _set_classification_structure_member(code, None)
+    _set_classification_structure_members(
+        {code: None for code in [stock_code, *segment_codes]}
+    )
 
 # Migrate older summary files before using the sector_group column.
 if "sector_group" not in df_sector.columns and "class" in df_sector.columns:

@@ -10,6 +10,7 @@ from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.settings import ModelSettings
 from openai import AsyncOpenAI
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Any, ClassVar
 import requests
 import json
@@ -1010,23 +1011,52 @@ class JsonModel(BaseModel, ABC):
     @classmethod
     def _get_json_path_from_prefix(cls, prefix: str) -> Path | None: 
         prefix = sanitized_filename(prefix).lower()
-        paths = list(cls.DIR.glob("*.json"))
+        if not cls.DIR.is_dir():
+            return None
+        directory_mtime = cls.DIR.stat().st_mtime_ns
+        exact_index, prefix_index, _ = cls._json_lookup_index(
+            str(cls.DIR), directory_mtime
+        )
 
         # Prefer an exact key match before considering longer keys with this
         # prefix (for example, "메모리" must resolve before "메모리_기판").
-        exact_matches = [p for p in paths if p.stem.lower() == prefix]
+        exact_matches = exact_index.get(prefix, ())
         if len(exact_matches) == 1:
             return exact_matches[0]
 
-        prefix_matches = [
-            p for p in paths
-            if p.stem.lower().startswith(f"{prefix}_")
-        ]
+        prefix_matches = prefix_index.get(prefix, ())
         if len(prefix_matches) == 1:
             return prefix_matches[0]
         if len(prefix_matches) > 1 or len(exact_matches) > 1:
             print(f"Could not resolve JSON file for prefix: {prefix}")
         return None
+
+    @staticmethod
+    @lru_cache(maxsize=8)
+    def _json_lookup_index(directory: str, directory_mtime: int):
+        """Index model filenames once per directory state for repeated lookups."""
+        exact_index = {}
+        prefix_index = {}
+        startswith_index = {}
+        for path in Path(directory).glob("*.json"):
+            stem = path.stem.lower()
+            exact_index.setdefault(stem, []).append(path)
+            for end in range(1, len(stem) + 1):
+                startswith_index.setdefault(stem[:end], []).append(path)
+                if stem[end - 1] == "_":
+                    prefix_index.setdefault(stem[:end - 1], []).append(path)
+        return exact_index, prefix_index, startswith_index
+
+    @classmethod
+    def _get_json_paths_starting_with(cls, prefix: str) -> list[Path]:
+        """Return files with a filename prefix using the shared directory index."""
+        if not cls.DIR.is_dir():
+            return []
+        directory_mtime = cls.DIR.stat().st_mtime_ns
+        _, _, startswith_index = cls._json_lookup_index(
+            str(cls.DIR), directory_mtime
+        )
+        return list(startswith_index.get(str(prefix).lower(), ()))
 
     # Do not call directly; child items are not populated.
     @classmethod

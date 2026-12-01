@@ -407,7 +407,7 @@ class Profile(JsonModel):
 
     def _reconcile_sub_items(self):
         # Remove files for obsolete sub-items.
-        paths = [p for p in self.DIR.glob("*.json") if p.name.startswith(self.key)]
+        paths = self._get_json_paths_starting_with(self.key)
         base = [self.get_json_path()] + [v.get_json_path() for v in self._sub_items.values()]
         to_remove = [p for p in paths if p not in base]
         active_segment_keys = set(self._sub_items)
