@@ -66,9 +66,9 @@ def _heartbeat(interval_seconds=15):
             sys.stderr.write("\n")
             sys.stderr.flush()
 
-
+ # log heartbeat: one dot every 15s
 def _run_phase(name, callback):
-    print(f"{name} started (log heartbeat: one dot every 15s)", file=sys.stderr, flush=True)
+    print(f"{name} started", file=sys.stderr, flush=True)
     with _heartbeat():
         callback()
     print(f"{name} finished", file=sys.stderr, flush=True)

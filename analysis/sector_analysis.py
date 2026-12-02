@@ -1033,7 +1033,7 @@ class SectorAnalysis:
                     hide_first_tick_label=True,
                 )
 
-        plt.tight_layout()
+        fig.tight_layout(pad=0.3)
         fig.savefig(save_path)
         plt.close(fig)   
 
