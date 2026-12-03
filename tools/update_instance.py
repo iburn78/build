@@ -23,6 +23,9 @@ def update_instance(data):
         raise ValueError(f"{object_type} not found: {object_id}")
 
     model = model_class.get_item(object_id)
+    # Always rebuild the page on explicit Update clicks, even if the model
+    # refresh determined that its stored financial and qualitative data is current.
+    model.create_html()
     return {"ok": True, "json_path": str(model.get_json_path())}
 
 if __name__ == "__main__":

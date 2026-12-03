@@ -360,7 +360,7 @@ def _render_images(output_file, meta_dict):
     return "".join(
         f'''
             <div class="chart-card">
-                <img src="{image}" class="analysis-image" onclick="openPopup('{image}');">
+                <img src="{image}" class="analysis-image" onclick="openPopup(this);">
             </div>'''
         for image in images
     ).strip()
@@ -581,6 +581,7 @@ def _render_info_section(section):
     rows = []
 
     for field_name, value in data.items():
+        display_name = escape(str(field_name).replace("_", " "))
 
         # reviewed gets special visual treatment
         if field_name == "reviewed":
@@ -604,7 +605,7 @@ def _render_info_section(section):
             recommendation_class = "recommendation-yes" if value else "recommendation-no"
             rows.append(f"""
                             <tr>
-                                <th>{escape(str(field_name))}</th>
+                                <th>{display_name}</th>
                                 <td><span class="{recommendation_class}">{recommendation}</span></td>
                             </tr>
             """)
@@ -621,7 +622,7 @@ def _render_info_section(section):
             )
             rows.append(f"""
                             <tr>
-                                <th>{escape(str(field_name))}</th>
+                                <th>{display_name}</th>
                                 <td><div class="segment-controls">{options}</div></td>
                             </tr>
             """)
@@ -631,12 +632,12 @@ def _render_info_section(section):
             checked = " checked" if value else ""
             rows.append(f"""
                             <tr>
-                                <th>{escape(str(field_name))}</th>
+                                <th>{display_name}</th>
                                 <td>
                                     <input
                                         class="qualitative-checkbox"
                                         type="checkbox"
-                                        aria-label="{escape(str(field_name))}"
+                                        aria-label="{display_name}"
                                         disabled{checked}
                                     >
                                 </td>
@@ -646,7 +647,7 @@ def _render_info_section(section):
 
         rows.append(f"""
                             <tr>
-                                <th>{escape(str(field_name))}</th>
+                                <th>{display_name}</th>
                                 <td>{_render_qualitative_value(value)}</td>
                             </tr>
         """)
@@ -690,7 +691,7 @@ def _render_info_card(section_name, section, target_type, target_key):
 
                     <div class="qualitative-header">
 
-                        <h4>{escape(str(section_name))}</h4>
+                        <h4>{escape(str(section_name).replace('_', ' '))}</h4>
 
                         <div class="qualitative-actions">
 
@@ -728,7 +729,7 @@ def _render_qualitative(qual_dict, target_type, target_key, info_section_validat
 
     for key, value in qual_dict.items():
 
-        title = escape(str(key))
+        title = escape(str(key).replace("_", " "))
 
         if isinstance(value, info_section_validator):
 

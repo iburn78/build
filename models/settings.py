@@ -26,6 +26,9 @@ FINANCIALS_UPDATE_PERIOD_HR = 0.5 # Hours
 # The HTML can still be regenerated if child financials changed or the HTML is missing.
 # The .md research file follows separate refresh logic, so it isn’t automatically regenerated just because the financial update period is zero.
 
+# Minimum time between HTML update-button requests for the same model, in minutes.
+HTML_UPDATE_BUTTONS_MIN_LAPSE_REQUIRED = 1
+
 FORCE_FINANCIALS_REGENERATE = False
 # if set to True, financials and PNG, HTML are regenerated, saves JSON with a new timestamp.
 # The .md research file follows separate refresh logic.
