@@ -806,7 +806,7 @@ def _render_llm_research(
     <div class="llm-research-trigger-row" data-object-type="{escape(target_type, quote=True)}"
         data-object-id="{escape(str(target_key), quote=True)}">
         <button class="{research_button_class}" type="button" aria-haspopup="dialog"
-            aria-controls="{escape(dialog_id, quote=True)}">LLM Research (l)</button>
+            aria-controls="{escape(dialog_id, quote=True)}">Research (l)</button>
         {extra_action}
     </div>
     <dialog class="llm-research-dialog" id="{escape(dialog_id, quote=True)}"
