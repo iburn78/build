@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from pydantic import Field
 from build.models.settings import VALUECHAINS_DIR, VALUECHAIN_NEWS_DIR, VALUECHAIN_SEARCH_THEME
-from build.tools.tools import remove_nonlanguage_parentheticals
+from build.tools.tools import get_id, remove_nonlanguage_parentheticals
 from build.models.json_model import JsonModel, InfoSection, NewsModel, LLM_Manager
 from build.models.component import Component
 from build.analysis.sector_analysis import FinancialsData, SectorAnalysis
@@ -227,6 +227,21 @@ class ValueChain(JsonModel):
                 member_series.append(series)
         return member_series
 
+    def _get_foreign_holding_codes(self, visited=None):
+        """Return unique profile codes represented by this valuechain tree."""
+        visited = set() if visited is None else visited
+        if self.key in visited:
+            return set()
+        visited.add(self.key)
+        codes = set()
+        for member in self.get_subitems().values():
+            if isinstance(member, Component):
+                for profile_or_segment in member.get_subitems().values():
+                    codes.add(get_id(profile_or_segment.key)[0])
+            elif isinstance(member, ValueChain):
+                codes.update(member._get_foreign_holding_codes(visited))
+        return codes
+
     def _get_financials(self, **kwargs):
         fd_list = self._get_fd_list(fd_cache={})
         if not fd_list:
@@ -247,6 +262,7 @@ class ValueChain(JsonModel):
         _sa.meta['name'] = self.key
 
         _sa.process(fd_list,
+                    foreign_holding_codes=sorted(self._get_foreign_holding_codes()),
                     subitems_financials=self._get_subitems_financials(),
                     individual_plot_fds=fd_list,
                     plot_path=False if kwargs.get("_defer_plot") else self.get_json_path().with_suffix('.png'),

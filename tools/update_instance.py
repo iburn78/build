@@ -36,7 +36,7 @@ if __name__ == "__main__":
     except Exception as error:
         import traceback
 
-        traceback.print_exc(file=sys.stdout)
+        traceback.print_exc(file=sys.stderr)
         with open(3, "w", encoding="utf-8", closefd=False) as response_pipe:
             response_pipe.write(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         sys.exit(1)

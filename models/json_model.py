@@ -1173,7 +1173,8 @@ class JsonModel(BaseModel, ABC):
         return self.get_json_path().with_suffix('.html').relative_to(html_root)
 
     def create_html(self):
-        _list = [self] + list(self._sub_items.values())
+        subitems = list(self._sub_items.values())
+        _list = [self] + subitems
         financials_names = [
             {
                 'name': item._get_name(),
@@ -1182,7 +1183,18 @@ class JsonModel(BaseModel, ABC):
             }
             for item in _list
         ]
-        financials_dicts = [self.financials] + self._subitems_financials_processed
+        processed_subitem_financials = self._subitems_financials_processed
+        if len(processed_subitem_financials) != len(subitems):
+            print(
+                f"HTML refresh data mismatch for {type(self).__name__} {self.key}: "
+                f"{len(subitems)} subitems but "
+                f"{len(processed_subitem_financials)} processed financial records. "
+                "Using financial records from the current subitems."
+            )
+        # This private analysis cache is not persisted. Use the live child
+        # models so refreshes work even when fresh financials skip a rebuild.
+        subitem_financials = [item.financials or {} for item in subitems]
+        financials_dicts = [self.financials or {}] + subitem_financials
         qual_dict = self.get_qualitative_dict()
         research_getter = getattr(self, "get_llm_research", None)
         llm_research = research_getter() if callable(research_getter) else ""

@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from functools import lru_cache
+import json
 from typing import ClassVar, Literal
 from threading import RLock
 
@@ -36,8 +38,85 @@ kospi, kosdaq, kospi200 = load.get_market_index()
 
 DEFAULT_AGGREGATION = 'd'
 DEFAULT_START_DATE = '2024-01-01'
+FH_DATA_DIR = Path(__file__).resolve().parent / "data"
+_FH_PROFILE_ASSESS_CACHE = {}
 
-from build.models.settings import BASE_PERIOD, MEASURE_PERIOD, INDIVIDUAL_PLOT_PERIOD_LONG, INDIVIDUAL_PLOT_PERIOD_SHORT
+
+@lru_cache(maxsize=1)
+def load_foreign_holding_data():
+    """Load the latest available FH snapshot once; never generate missing data."""
+    snapshots = {}
+    for path in FH_DATA_DIR.glob("fh_*.pickle"):
+        timestamp = path.name[len("fh_"):-len(".pickle")]
+        try:
+            datetime.strptime(timestamp, "%Y-%m-%d_%H:%M")
+        except ValueError:
+            continue
+        snapshots[timestamp] = path
+    if not snapshots:
+        return pd.DataFrame(dtype=float), None
+
+    timestamp = max(snapshots)
+    try:
+        fh_df = pd.read_pickle(snapshots[timestamp])
+    except (OSError, EOFError, ValueError):
+        return pd.DataFrame(dtype=float), None
+
+    fh_df.index = pd.to_datetime(fh_df.index, errors="coerce")
+    fh_df.columns = fh_df.columns.map(str)
+    fh_df.sort_index(inplace=True)
+    return fh_df, timestamp.replace("_", " ")
+
+
+@lru_cache(maxsize=1)
+def load_profile_foreign_holding_metadata():
+    """Read saved profile weights and FH availability once for this run."""
+    metadata = {}
+    for path in PROFILES_DIR.glob("*.json"):
+        try:
+            profile = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        financials = profile.get("financials") or {}
+        meta = financials.get("meta") or {}
+        code = str(meta.get("code") or profile.get("code") or "")
+        if not code:
+            continue
+
+        assess_data = financials.get("assess_data") or {}
+        foreign_data = assess_data.get("foreign_holding") or {}
+        foreign_holding = foreign_data.get("foreign_holding(%)")
+        try:
+            foreign_holding = float(foreign_holding)
+            if not np.isfinite(foreign_holding):
+                foreign_holding = None
+        except (TypeError, ValueError):
+            foreign_holding = None
+
+        marcap = meta.get("marcap")
+        if marcap is None:
+            shape_financials = (financials.get("shape") or {}).get("financials") or {}
+            try:
+                marcap = float(shape_financials["marcap"]) * float(meta.get("unit", 1))
+            except (KeyError, TypeError, ValueError):
+                marcap = None
+        try:
+            marcap = float(marcap)
+            if not np.isfinite(marcap) or marcap <= 0:
+                marcap = None
+        except (TypeError, ValueError):
+            marcap = None
+        metadata[code] = {"marcap": marcap, "foreign_holding": foreign_holding}
+        metadata[code]["foreign_holding_data"] = dict(foreign_data)
+    return metadata
+
+from build.models.settings import (
+    BASE_PERIOD,
+    MEASURE_PERIOD,
+    INDIVIDUAL_PLOT_PERIOD_LONG,
+    INDIVIDUAL_PLOT_PERIOD_SHORT,
+    PROFILES_DIR,
+)
 
 # ASSESS parameters
 OPINCOME_GROWTH_PERCENT = 5
@@ -309,7 +388,9 @@ class SectorAnalysis:
     # =======================================================================================================================
     # Creation
     # =======================================================================================================================
-    def process(self, fd_list, unit=DEFAULT_KRW_UNIT, fill=True, start_date=DEFAULT_START_DATE, **kwargs):
+    def process(self, fd_list, unit=DEFAULT_KRW_UNIT, fill=True, start_date=DEFAULT_START_DATE,
+                foreign_holding_codes=None, **kwargs):
+        self._fh_data = load_foreign_holding_data()
         self.meta = self.meta | {
             'unit': unit,
             'start_date': start_date, # start date in "yyyy-mm-dd" format
@@ -317,16 +398,27 @@ class SectorAnalysis:
             'measure_per': MEASURE_PERIOD, 
             'indplot_long': INDIVIDUAL_PLOT_PERIOD_LONG,
             'indplot_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
+            'fh_date': self._fh_data[1],
         }
+        self._foreign_holding_codes = foreign_holding_codes
 
         self.ma_data = add_dfs([cd.ma_data for cd in fd_list], fill) # daily basis
         self.fr_data = add_dfs([cd.fr_data for cd in fd_list], fill) # quarterly basis
+        latest_marcap = self.ma_data['marcap'].dropna()
+        self.meta['marcap'] = (
+            round_sig(latest_marcap.iloc[-1] * unit)
+            if not latest_marcap.empty else None
+        )
         _endkeys = [fd.key for fd in fd_list]
         self.endkey_list_str = "[" + ", ".join(_endkeys[:4] + (["..."] if len(_endkeys) > 4 else [])) + "]"
 
         self._build_shape(fd_list)
         if self._build_assess_data():
             self._perform_assess()
+        else:
+            # Foreign holding depends on market data only, not quarterly statements.
+            self.assess_data = {}
+        self.assess_data['foreign_holding'] = self._foreign_holding_assess_data()
 
         self.financials = {
             'meta': self.meta,
@@ -420,6 +512,70 @@ class SectorAnalysis:
             alpha_beta = financials.get("assess_data", {}).get("alpha_beta", {})
             if alpha_beta:
                 alpha_beta.update(stats)
+
+    def _foreign_holding_assess_data(self):
+        missing = {
+            'foreign_holding(%)': None,
+            'corr (base_period)': None,
+            'corr (measure_period)': None,
+        }
+        fh_df, fh_date = self._fh_data
+        if fh_date is None:
+            return missing
+        codes = self._foreign_holding_codes
+        is_aggregate = codes is not None
+        if codes is None:
+            codes = [self.meta.get('code')] if self.meta.get('code') else []
+        normalized_codes = list(dict.fromkeys(
+            get_id(str(code))[0] for code in codes if code
+        ))
+        if not normalized_codes:
+            return missing
+        cache_key = normalized_codes[0] if not is_aggregate else None
+        if self.meta.get('id'):
+            profile_meta = load_profile_foreign_holding_metadata().get(cache_key, {})
+            saved = profile_meta.get('foreign_holding_data') or {}
+            if any(saved.get(key) is not None for key in missing):
+                return {key: saved.get(key) for key in missing}
+
+        if is_aggregate:
+            profile_metadata = load_profile_foreign_holding_metadata()
+            eligible = {
+                code: (profile_metadata.get(code) or {}).get('marcap') or 1.0
+                for code in normalized_codes
+                if code in fh_df.columns
+            }
+            if not eligible:
+                return missing
+            weights = pd.Series(eligible, dtype=float)
+            holdings = fh_df[list(eligible)].apply(pd.to_numeric, errors='coerce')
+            weighted_sum = holdings.mul(weights, axis='columns').sum(axis=1, min_count=1)
+            available_weight = holdings.notna().mul(weights, axis='columns').sum(axis=1)
+            holding_series = weighted_sum.div(available_weight.where(available_weight != 0))
+        else:
+            code = normalized_codes[0]
+            if code not in fh_df.columns:
+                return missing
+            holding_series = pd.to_numeric(fh_df[code], errors='coerce')
+
+        latest_holding_values = holding_series.dropna()
+        if latest_holding_values.empty:
+            return missing
+        end_date = latest_holding_values.index[-1]
+        latest_holding = latest_holding_values.iloc[-1]
+        holding = round(float(latest_holding), 1) if pd.notna(latest_holding) else None
+        market_cap_series = pd.to_numeric(self.ma_data['marcap'], errors='coerce')
+        correlations = {}
+        aligned = pd.concat(
+            [market_cap_series.rename('marcap'), holding_series.rename('foreign_holding')], axis=1
+        ).loc[:end_date].dropna()
+        for key, period in (('corr (base_period)', self.meta['base_per']),
+                            ('corr (measure_period)', self.meta['measure_per'])):
+            sample = aligned.tail(period)
+            corr = sample['marcap'].corr(sample['foreign_holding']) if len(sample) >= 2 else np.nan
+            correlations[key] = round(float(corr), 2) if pd.notna(corr) and np.isfinite(corr) else None
+        result = {**missing, 'foreign_holding(%)': holding, **correlations}
+        return result
 
     # =======================================================================================================================
     # Assessment  
@@ -596,6 +752,20 @@ class SectorAnalysis:
             'PER_fwd': round_sig(PER_fwd),
         }
 
+        # Soundness is grouped beside PER in the assessment output.
+        fs = self.last_qtr_fs if self.last_qtr_fs is not None else pd.Series(dtype=float)
+        liquid_assets = fs.get('liquid_assets', np.nan)
+        liquid_debts = fs.get('liquid_debts', np.nan)
+        profit_before_tax = fs.get('profit_before_tax', np.nan)
+        operating_income = fs.get('operating_income', np.nan)
+        res['soundness'] = {
+            'liquid_ratio(%)': _percent_ratio(liquid_assets, liquid_debts),
+            'non_opincome_ratio(%)': _percent_ratio(
+                profit_before_tax - operating_income,
+                operating_income,
+            ) if pd.notna(profit_before_tax) and pd.notna(operating_income) else None,
+        }
+
         # ------------------------------------------------------------------
         # volatility and amount increment
         # ------------------------------------------------------------------
@@ -621,21 +791,7 @@ class SectorAnalysis:
             alpha_beta['indplot_long'] = {'alpha(%)': None, 'beta': None}
             alpha_beta['indplot_short'] = {'alpha(%)': None, 'beta': None}
         res['alpha_beta'] = alpha_beta
-
-        # Measure short-term liquidity and the share of operating income from
-        # non-operating sources using the latest reported statement.
-        fs = self.last_qtr_fs if self.last_qtr_fs is not None else pd.Series(dtype=float)
-        liquid_assets = fs.get('liquid_assets', np.nan)
-        liquid_debts = fs.get('liquid_debts', np.nan)
-        profit_before_tax = fs.get('profit_before_tax', np.nan)
-        operating_income = fs.get('operating_income', np.nan)
-        res['fs_analysis'] = {
-            'liquid_ratio(%)': _percent_ratio(liquid_assets, liquid_debts),
-            'non_opincome_ratio(%)': _percent_ratio(
-                profit_before_tax - operating_income,
-                operating_income,
-            ) if pd.notna(profit_before_tax) and pd.notna(operating_income) else None,
-        }
+        res['foreign_holding'] = self._foreign_holding_assess_data()
         self.assess_data = res
 
         return True
@@ -654,9 +810,9 @@ class SectorAnalysis:
         if len(om) == 5 and all(np.isfinite(x) and x >= OPMARGIN_THRESHOLD_PERCENT for x in om):
             opincome_growth = True
 
-        fs_analysis = self.assess_data.get('fs_analysis', {})
-        liquid_ratio = fs_analysis.get('liquid_ratio(%)')
-        non_opincome_ratio = fs_analysis.get('non_opincome_ratio(%)')
+        soundness = self.assess_data.get('soundness', {})
+        liquid_ratio = soundness.get('liquid_ratio(%)')
+        non_opincome_ratio = soundness.get('non_opincome_ratio(%)')
         # Require liquidity coverage and limit losses from non-operating items.
         soundness = bool(
             liquid_ratio is not None

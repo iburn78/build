@@ -947,9 +947,11 @@ def render_html(target_class,
         raise ValueError("dict_list cannot be empty")
 
     if len(financials_names) != len(financials_dicts):
-        print(financials_names)
-        print(financials_dicts)
-        raise ValueError("column_names and dict_list must have the same length")
+        raise ValueError(
+            f"HTML data length mismatch for {target_class} {target_key}: "
+            f"{len(financials_names)} column names and "
+            f"{len(financials_dicts)} financial records."
+        )
 
     needs_alignment = not _same_signature(*financials_dicts)
     if needs_alignment:
