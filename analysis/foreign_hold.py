@@ -1,7 +1,7 @@
 import pandas as pd
 import requests
 
-# Close is 최종가
+# Close is 최종가 (inc extended time)
 # this returns with foreign holdings
 def fetch_code_fh(symbol, start=None, end=None):
     """Return daily OHLCV and ForeignHold data for a Naver ticker."""
