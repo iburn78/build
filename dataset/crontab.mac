@@ -1,0 +1,4 @@
+# Refresh profile and segment models every day, including weekends.
+00 01 * * * /Users/andy/projects/build/dataset/run_update_all_models.sh
+05 11 * * 1-5 /Users/andy/projects/build/dataset/run_update_all_models.sh
+35 15 * * 1-5 /Users/andy/projects/build/dataset/run_update_all_models.sh

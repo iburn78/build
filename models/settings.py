@@ -20,18 +20,17 @@ AGENT_RETRIES = 3
 USAGE_REQUEST_LIMIT = 2 # maximum model requests per research run (minimum is 2: one for keyword and another for summary)
 WEB_SEARCH_MAX_CALLS_PER_REQUEST = 1
 
+# Minimum time between HTML update-button requests for the same model, in minutes.
+HTML_UPDATE_BUTTONS_MIN_LAPSE_REQUIRED = 0
+
 # financials
-FINANCIALS_UPDATE_PERIOD_HR = 0.5 # Hours 
+FORCE_FINANCIALS_REGENERATE = True
+# if set to True, financials and PNG, HTML are regenerated, saves JSON with a new timestamp.
+
+FINANCIALS_UPDATE_PERIOD_HR = 0 # 0.5 # Hours 
 # if set to 0, then financials eligible for recalculation on each update: if the recalculated financials are unchanged, the JSON and existing PNG are left alone.
 # The HTML can still be regenerated if child financials changed or the HTML is missing.
 # The .md research file follows separate refresh logic, so it isn’t automatically regenerated just because the financial update period is zero.
-
-# Minimum time between HTML update-button requests for the same model, in minutes.
-HTML_UPDATE_BUTTONS_MIN_LAPSE_REQUIRED = 1
-
-FORCE_FINANCIALS_REGENERATE = False
-# if set to True, financials and PNG, HTML are regenerated, saves JSON with a new timestamp.
-# The .md research file follows separate refresh logic.
 
 # news
 NEWS_CUTOFF_MONTHS = 6 # Maximum age of Google News search results; not a freshness target.
@@ -139,8 +138,8 @@ NO_CHART_KEYS = {
     'code',
     'base_per',
     'measure_per',
-    'indplot_long',
-    'indplot_short',
+    'indp_long',
+    'indp_short',
     '-m_rank', 
     '-r_rank',
     '-o_rank',

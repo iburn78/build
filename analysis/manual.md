@@ -51,7 +51,33 @@ A result of `100` means the recent mean equals the baseline mean.
 - `alpha(%)` is the estimated daily excess return, expressed in percentage points.
 - `beta` is the dimensionless market sensitivity estimated from daily returns.
 - `from_start_date`, `base_period`, and `measure_period` contain estimates using the corresponding history windows.
-- `indplot_long` and `indplot_short` compare each member's market-cap returns over the corresponding `meta.indplot_long` and `meta.indplot_short` windows with the return of the group's summed market capitalization. The group sum does not deduplicate profiles or segments.
+- `indp_long` and `indp_short` compare each member's market-cap returns over the corresponding `meta.indp_long` and `meta.indp_short` windows with the return of the group's summed market capitalization. The group sum does not deduplicate profiles or segments.
+
+### `assess_data.foreign_holding`
+
+#### Data source and shared rules
+
+- The financials collector downloads daily foreign retention rates (`ForeignHold`) from Naver and saves timestamped `prices_*.feather`, `volumes_*.feather`, and `fh_*.feather` snapshots. The latest FH snapshot is read from the shared data project's `market` directory.
+- `foreign_holding(%)` is the latest available non-null FH value, rounded to one decimal place.
+- Correlations compare daily market capitalization (`marcap`) with FH using exact matching dates. Missing values and unmatched dates are dropped; there is no forward-fill or nearest-date matching.
+- Before correlation, observations after the latest available FH date are excluded. `corr (base_period)` and `corr (measure_period)` use the latest respective number of paired observations. Pearson correlation is rounded to two decimals; it is `null` if fewer than two pairs remain or either series has no variation.
+
+#### Model-specific FH series
+
+| Model | FH series used |
+| --- | --- |
+| Profile (`pr`) | The profile's own security code. |
+| Segment (`seg`) | The parent profile's security code; when saved profile FH assessment values are available, the segment reuses them. |
+| Component | Market-cap-weighted average of available member profile FH series. |
+| ValueChain | Market-cap-weighted average of unique profile codes represented by its component/value-chain tree. |
+
+For Component and ValueChain averages, each profile's saved market cap is its weight. Missing, invalid, or zero market caps use the mean positive market cap among the aggregate's eligible profiles; if none have a usable cap, weights are equal. At each date, only profiles with FH data that day contribute, and weights are renormalized across those profiles.
+
+#### Limitations
+
+- The market-cap and FH series can represent different things. Market cap is summed from the model's financial members and can be partial for segments; FH is derived separately from profile-level security data and aggregate inclusion/weighting rules. A date match does not make their coverage or level equivalent.
+- Treat the correlations as indicative associations between the model's market-cap series and its derived FH series, not as a like-for-like measure of foreign ownership versus the same underlying market-cap basket.
+- Aggregate FH depends on saved profile market caps and on which member FH values are available on each date. The included member set can therefore change over time.
 
 ### `assess_data.PER`
 

@@ -38,7 +38,7 @@ kospi, kosdaq, kospi200 = load.get_market_index()
 
 DEFAULT_AGGREGATION = 'd'
 DEFAULT_START_DATE = '2024-01-01'
-FH_DATA_DIR = Path(__file__).resolve().parent / "data"
+FH_DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "market"
 _FH_PROFILE_ASSESS_CACHE = {}
 
 
@@ -46,8 +46,8 @@ _FH_PROFILE_ASSESS_CACHE = {}
 def load_foreign_holding_data():
     """Load the latest available FH snapshot once; never generate missing data."""
     snapshots = {}
-    for path in FH_DATA_DIR.glob("fh_*.pickle"):
-        timestamp = path.name[len("fh_"):-len(".pickle")]
+    for path in FH_DATA_DIR.glob("fh_*.feather"):
+        timestamp = path.name[len("fh_"):-len(".feather")]
         try:
             datetime.strptime(timestamp, "%Y-%m-%d_%H:%M")
         except ValueError:
@@ -58,7 +58,7 @@ def load_foreign_holding_data():
 
     timestamp = max(snapshots)
     try:
-        fh_df = pd.read_pickle(snapshots[timestamp])
+        fh_df = pd.read_feather(snapshots[timestamp]).set_index("Date")
     except (OSError, EOFError, ValueError):
         return pd.DataFrame(dtype=float), None
 
@@ -396,8 +396,8 @@ class SectorAnalysis:
             'start_date': start_date, # start date in "yyyy-mm-dd" format
             'base_per': BASE_PERIOD, 
             'measure_per': MEASURE_PERIOD, 
-            'indplot_long': INDIVIDUAL_PLOT_PERIOD_LONG,
-            'indplot_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
+            'indp_long': INDIVIDUAL_PLOT_PERIOD_LONG,
+            'indp_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
             'fh_date': self._fh_data[1],
         }
         self._foreign_holding_codes = foreign_holding_codes
@@ -434,8 +434,8 @@ class SectorAnalysis:
             'name': name,
             'unit': unit if unit else DEFAULT_KRW_UNIT, # KRW unit
             'start_date': start_date, # start date in "yyyy-mm-dd" format
-            'indplot_long': INDIVIDUAL_PLOT_PERIOD_LONG,
-            'indplot_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
+            'indp_long': INDIVIDUAL_PLOT_PERIOD_LONG,
+            'indp_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
         }
 
         _index = kospi if name == 'KOSPI' else kosdaq if name == "KOSDAQ" else kospi200 if name == "KOSPI200" else None
@@ -479,8 +479,8 @@ class SectorAnalysis:
             marcap = fd.ma_data["marcap"].dropna()
             name = fd.name or fd.key
             for period, plot_data in (
-                (self.meta['indplot_long'], self._individual_plot_data_long),
-                (self.meta['indplot_short'], self._individual_plot_data_short),
+                (self.meta['indp_long'], self._individual_plot_data_long),
+                (self.meta['indp_short'], self._individual_plot_data_short),
             ):
                 period_marcap = marcap.tail(period)
                 if not period_marcap.empty:
@@ -492,13 +492,13 @@ class SectorAnalysis:
         group_total = add_dfs([fd.ma_data["marcap"] for fd in fd_list], fill=True)
         return [
             {
-                "indplot_long": calc_alpha_beta(
-                    fd.ma_data["marcap"].tail(self.meta['indplot_long']),
-                    group_total.tail(self.meta['indplot_long']),
+                "indp_long": calc_alpha_beta(
+                    fd.ma_data["marcap"].tail(self.meta['indp_long']),
+                    group_total.tail(self.meta['indp_long']),
                 ),
-                "indplot_short": calc_alpha_beta(
-                    fd.ma_data["marcap"].tail(self.meta['indplot_short']),
-                    group_total.tail(self.meta['indplot_short']),
+                "indp_short": calc_alpha_beta(
+                    fd.ma_data["marcap"].tail(self.meta['indp_short']),
+                    group_total.tail(self.meta['indp_short']),
                 ),
             }
             for fd in fd_list
@@ -540,15 +540,23 @@ class SectorAnalysis:
 
         if is_aggregate:
             profile_metadata = load_profile_foreign_holding_metadata()
-            eligible = {
-                code: (profile_metadata.get(code) or {}).get('marcap') or 1.0
-                for code in normalized_codes
-                if code in fh_df.columns
-            }
-            if not eligible:
+            eligible_codes = [code for code in normalized_codes if code in fh_df.columns]
+            if not eligible_codes:
                 return missing
-            weights = pd.Series(eligible, dtype=float)
-            holdings = fh_df[list(eligible)].apply(pd.to_numeric, errors='coerce')
+            known_weights = {}
+            for code in eligible_codes:
+                try:
+                    weight = float((profile_metadata.get(code) or {}).get('marcap'))
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(weight) and weight > 0:
+                    known_weights[code] = weight
+            fallback_weight = float(np.mean(list(known_weights.values()))) if known_weights else 1.0
+            weights = pd.Series(
+                {code: known_weights.get(code, fallback_weight) for code in eligible_codes},
+                dtype=float,
+            )
+            holdings = fh_df[eligible_codes].apply(pd.to_numeric, errors='coerce')
             weighted_sum = holdings.mul(weights, axis='columns').sum(axis=1, min_count=1)
             available_weight = holdings.notna().mul(weights, axis='columns').sum(axis=1)
             holding_series = weighted_sum.div(available_weight.where(available_weight != 0))
@@ -572,7 +580,10 @@ class SectorAnalysis:
         for key, period in (('corr (base_period)', self.meta['base_per']),
                             ('corr (measure_period)', self.meta['measure_per'])):
             sample = aligned.tail(period)
-            corr = sample['marcap'].corr(sample['foreign_holding']) if len(sample) >= 2 else np.nan
+            if len(sample) >= 2 and sample['marcap'].std() > 0 and sample['foreign_holding'].std() > 0:
+                corr = sample['marcap'].corr(sample['foreign_holding'])
+            else:
+                corr = np.nan
             correlations[key] = round(float(corr), 2) if pd.notna(corr) and np.isfinite(corr) else None
         result = {**missing, 'foreign_holding(%)': holding, **correlations}
         return result
@@ -609,7 +620,7 @@ class SectorAnalysis:
         - alpha_beta:
             - alpha(%): 해당 구간의 일별 초과수익률 추정치, percent 단위
             - beta: 해당 구간의 일별 수익률로 추정한 단위 없는 값
-            - indplot_long, indplot_short: 각 기간 동안 member 수익률을 그룹 합계와 비교한 alpha/beta
+            - indp_long, indp_short: 각 기간 동안 member 수익률을 그룹 합계와 비교한 alpha/beta
 
             
     [assess_result]
@@ -637,7 +648,7 @@ class SectorAnalysis:
         
         - alpha_level:
             - alpha(%)가 +/- ALPHA_DAILY_THRESHOLD_PERCENT를 넘는지로 outperform/underperform 구분
-            - indplot_long, indplot_short: 각 기간 동안 individual item의 일별 Marcap 수익률을 Marcap 합계의 수익률에 대비하여 계산
+            - indp_long, indp_short: 각 기간 동안 individual item의 일별 Marcap 수익률을 Marcap 합계의 수익률에 대비하여 계산
                 * profile/segment level dedupe 수행하지 않은 단순 sum
 
         - soundness: both latest-quarter FS ratios exceed their thresholds
@@ -788,8 +799,8 @@ class SectorAnalysis:
             'measure_period': _measure_period,
         }
         if not self.meta.get('code'):
-            alpha_beta['indplot_long'] = {'alpha(%)': None, 'beta': None}
-            alpha_beta['indplot_short'] = {'alpha(%)': None, 'beta': None}
+            alpha_beta['indp_long'] = {'alpha(%)': None, 'beta': None}
+            alpha_beta['indp_short'] = {'alpha(%)': None, 'beta': None}
         res['alpha_beta'] = alpha_beta
         res['foreign_holding'] = self._foreign_holding_assess_data()
         self.assess_data = res
@@ -1185,7 +1196,7 @@ class SectorAnalysis:
                 self._plot_individual_panel(
                     ax,
                     plot_data,
-                    self.meta[f'indplot_{period_key}'],
+                    self.meta[f'indp_{period_key}'],
                     hide_first_tick_label=True,
                 )
 
@@ -1269,9 +1280,9 @@ class SectorAnalysis:
         markers_by_date = {}
         for marker, period_key, default_period in (
             ('b', 'base_per', BASE_PERIOD),
-            ('l', 'indplot_long', INDIVIDUAL_PLOT_PERIOD_LONG),
+            ('l', 'indp_long', INDIVIDUAL_PLOT_PERIOD_LONG),
             ('m', 'measure_per', MEASURE_PERIOD),
-            ('s', 'indplot_short', INDIVIDUAL_PLOT_PERIOD_SHORT),
+            ('s', 'indp_short', INDIVIDUAL_PLOT_PERIOD_SHORT),
         ):
             if len(daily_dates) == 0:
                 continue
