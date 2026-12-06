@@ -6,6 +6,16 @@ VENV_DIR="$PROJECT_DIR/venv"
 LOG_DIR="$PROJECT_DIR/dataset/logs"
 LOG_FILE="$LOG_DIR/update_all_models.log"
 
+exec 3>&2
+notify_failure() {
+    local status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '[%s] FAILED: update_all_models exit=%s. See %s\n' \
+            "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$status" "$LOG_FILE" >&3
+    fi
+}
+trap notify_failure EXIT
+
 mkdir -p "$LOG_DIR"
 
 {
