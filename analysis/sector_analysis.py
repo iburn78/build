@@ -509,8 +509,8 @@ class SectorAnalysis:
     def _foreign_holding_assess_data(self):
         missing = {
             'foreign_holding(%)': None,
-            'corr (base_period)': None,
-            'corr (measure_period)': None,
+            'corr(base_period)': None,
+            'corr(measure_period)': None,
         }
         fh_df, fh_date = self._fh_data
         if fh_date is None:
@@ -570,8 +570,8 @@ class SectorAnalysis:
         aligned = pd.concat(
             [market_cap_series.rename('marcap'), holding_series.rename('foreign_holding')], axis=1
         ).loc[:end_date].dropna()
-        for key, period in (('corr (base_period)', self.meta['base_per']),
-                            ('corr (measure_period)', self.meta['measure_per'])):
+        for key, period in (('corr(base_period)', self.meta['base_per']),
+                            ('corr(measure_period)', self.meta['measure_per'])):
             sample = aligned.tail(period)
             if len(sample) >= 2 and sample['marcap'].std() > 0 and sample['foreign_holding'].std() > 0:
                 corr = sample['marcap'].corr(sample['foreign_holding'])
@@ -600,7 +600,8 @@ class SectorAnalysis:
             - positive_ltm: 직전 4개 분기 모두 Positive인가
             - higher(comp): 최근 분기가 전년동기, 직전분기의 100-ALLOWED_FLUCTUATION(%) 보다 높은가  
             - slope: start_date 이후 quarterly opincome에 대한 회귀 기울기 (meta['unit'] per quarter)
-            - growth(%): slope / 같은 기간의 평균 quarterly opincome * 100 (percent per quarter)
+            - growth(%): slope / 같은 기간의 평균 quarterly opincome * 100 (percent per quarter) -> "분모 효과에 의해 MISSLEADING 할 수 있음"
+            - (개정)growth(%): slope / 마지막 qtr opic * 100 (percent per quarter) 
 
         - volatility:
             - Daily 절대 Marcap 수익률의 최근 Measure_Period 평균을 직전 baseline과 비교
@@ -705,7 +706,8 @@ class SectorAnalysis:
         # check point 2: is latest opincome higher than prev year, quarter (전년동기, 직전분기)
         c2 = bool(opic.iloc[[-1, -2, -5]].notna().all() and opic.iloc[-1] >= max(opic.iloc[-2], opic.iloc[-5])*(100-ALLOWED_FLUCTUATION_PERCENT)/100)
 
-        opic_growth = opic_slope / opic.mean() * 100 if opic.mean() > 0 else np.nan
+        # opic_growth = opic_slope / opic.mean() * 100 if opic.mean() > 0 else np.nan  # wrt mean
+        opic_growth = opic_slope / opic.iloc[-1] * 100 if opic.iloc[-1] > 0 else np.nan  # wrt last qtr 
 
         res['opincome'] = {
             'positive_ltm': c1, 

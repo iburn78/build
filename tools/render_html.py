@@ -19,8 +19,9 @@ DISPLAY_KEY_DICT = {
     "-r_rank": "(rank)",
     "-o_rank": "(rank)",
     "assess_data.opincome.slope": "slope (qtr, in unit)",
-    "indp_long": "indp_long (within the group)",
-    "indp_short": "indp_short (within the group)",
+    "assess_data.opincome.growth(%)": "growth (%, per/wrt last qtr)", # per quarter, with respect to the last quarter
+    "indp_long": "indp_long (in group)",
+    "indp_short": "indp_short (in group)",
     "alpha(%)": "alpha (%, daily)",
     "assess_result.volatility_level": 'volatility (measure)',
     "assess_result.amount_level": 'amount (measure)',

@@ -60,7 +60,7 @@ A result of `100` means the recent mean equals the baseline mean.
 - The financials collector downloads daily foreign retention rates (`ForeignHold`) from Naver and saves timestamped `prices_*.feather`, `volumes_*.feather`, and `fh_*.feather` snapshots. The latest FH snapshot is read from the shared data project's `market` directory.
 - `foreign_holding(%)` is the latest available non-null FH value, rounded to one decimal place.
 - Correlations compare daily market capitalization (`marcap`) with FH using exact matching dates. Missing values and unmatched dates are dropped; there is no forward-fill or nearest-date matching.
-- Before correlation, observations after the latest available FH date are excluded. `corr (base_period)` and `corr (measure_period)` use the latest respective number of paired observations. Pearson correlation is rounded to two decimals; it is `null` if fewer than two pairs remain or either series has no variation.
+- Before correlation, observations after the latest available FH date are excluded. `corr(base_period)` and `corr(measure_period)` use the latest respective number of paired observations. Pearson correlation is rounded to two decimals; it is `null` if fewer than two pairs remain or either series has no variation.
 
 #### Model-specific FH series
 
