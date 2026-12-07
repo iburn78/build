@@ -49,7 +49,7 @@ def load_foreign_holding_data():
     for path in FH_DATA_DIR.glob("fh_*.feather"):
         timestamp = path.name[len("fh_"):-len(".feather")]
         try:
-            datetime.strptime(timestamp, "%Y-%m-%d_%H:%M")
+            datetime.strptime(timestamp, "%Y-%m-%d_%H%M")
         except ValueError:
             continue
         snapshots[timestamp] = path
@@ -93,13 +93,11 @@ def load_profile_foreign_holding_metadata():
         except (TypeError, ValueError):
             foreign_holding = None
 
-        marcap = meta.get("marcap")
-        if marcap is None:
-            shape_financials = (financials.get("shape") or {}).get("financials") or {}
-            try:
-                marcap = float(shape_financials["marcap"]) * float(meta.get("unit", 1))
-            except (KeyError, TypeError, ValueError):
-                marcap = None
+        shape_financials = (financials.get("shape") or {}).get("financials") or {}
+        try:
+            marcap = float(shape_financials["marcap"]) * float(meta.get("unit", 1))
+        except (KeyError, TypeError, ValueError):
+            marcap = None
         try:
             marcap = float(marcap)
             if not np.isfinite(marcap) or marcap <= 0:
@@ -404,11 +402,6 @@ class SectorAnalysis:
 
         self.ma_data = add_dfs([cd.ma_data for cd in fd_list], fill) # daily basis
         self.fr_data = add_dfs([cd.fr_data for cd in fd_list], fill) # quarterly basis
-        latest_marcap = self.ma_data['marcap'].dropna()
-        self.meta['marcap'] = (
-            round_sig(latest_marcap.iloc[-1] * unit)
-            if not latest_marcap.empty else None
-        )
         _endkeys = [fd.key for fd in fd_list]
         self.endkey_list_str = "[" + ", ".join(_endkeys[:4] + (["..."] if len(_endkeys) > 4 else [])) + "]"
 

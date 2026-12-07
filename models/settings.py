@@ -21,13 +21,13 @@ USAGE_REQUEST_LIMIT = 2 # maximum model requests per research run (minimum is 2:
 WEB_SEARCH_MAX_CALLS_PER_REQUEST = 1
 
 # Minimum time between HTML update-button requests for the same model, in minutes.
-HTML_UPDATE_BUTTONS_MIN_LAPSE_REQUIRED = 0
+HTML_UPDATE_BUTTONS_MIN_LAPSE_REQUIRED = 0.1
 
 # financials
 FORCE_FINANCIALS_REGENERATE = True
 # if set to True, financials and PNG, HTML are regenerated, saves JSON with a new timestamp.
 
-FINANCIALS_UPDATE_PERIOD_HR = 0 # 0.5 # Hours 
+FINANCIALS_UPDATE_PERIOD_HR = 0.5 # Hours 
 # if set to 0, then financials eligible for recalculation on each update: if the recalculated financials are unchanged, the JSON and existing PNG are left alone.
 # The HTML can still be regenerated if child financials changed or the HTML is missing.
 # The .md research file follows separate refresh logic, so it isn’t automatically regenerated just because the financial update period is zero.
