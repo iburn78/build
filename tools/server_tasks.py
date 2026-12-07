@@ -27,7 +27,21 @@ def run_task(request):
         from build.analysis.mp_plot import build_model_plot_data, draw_mp_plot
 
         data = build_model_plot_data(request["type"], request["key"])
-        return json.loads(draw_mp_plot(data["points"], data["title"]).to_json())
+        categorization = request.get("categorization") or data["categorizations"][0]
+        if categorization not in data["categorizations"]:
+            raise ValueError(f"Unknown categorization: {categorization}")
+        return {
+            "categorizations": data["categorizations"],
+            "selected_categorization": categorization,
+            "figure": json.loads(
+                draw_mp_plot(data["points"], data["title"], categorization).to_json()
+            ),
+        }
+
+    if action == "categorization_options":
+        from build.analysis.categorization import Categorization
+
+        return Categorization.available()
 
     if action == "mv_plot":
         from build.analysis.mv_plot import make_mv_figure

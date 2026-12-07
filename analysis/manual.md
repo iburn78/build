@@ -99,17 +99,19 @@ For Component and ValueChain averages, each profile's saved market cap is its we
 
 `opincome_growth` is true when either condition holds:
 
-- `opincome.growth(%)` is at least `OPINCOME_GROWTH_PERCENT`.
-- Each of the latest four quarterly operating margins and the LTM operating margin is at least `OPMARGIN_THRESHOLD_PERCENT`.
+- `opincome.growth(%)` is at least 5% per quarter.
+- Each of the latest four quarterly operating margins and the LTM operating margin is at least 15%.
 
 ### Soundness
 
 `soundness` is true only when both latest-quarter statement ratios exceed their thresholds:
 
-- `liquid_ratio(%)` > `LIQUID_RATIO_THRESHOLD_PERCENT`.
-- `non_opincome_ratio(%)` > `NON_OPINCOME_THRESHOLD_PERCENT`.
+- `liquid_ratio(%)` > 150%.
+- `non_opincome_ratio(%)` > -25%.
 
 If either ratio is unavailable, `soundness` is false.
+
+These are assessment flags computed in `sector_analysis.py`. A categorization may use the same numeric cutoffs as its own class constants; the assessment code does not import those subclass constants.
 
 ### Movement labels
 
@@ -117,13 +119,13 @@ If either ratio is unavailable, `soundness` is false.
 - Trading amount uses the same comparison with `AMOUNT_DAILY_THRESHOLD_PERCENT`.
 - `alpha_level` compares daily `alpha(%)` with `±ALPHA_DAILY_THRESHOLD_PERCENT`.
 
-### Valuation and category
+### Valuation and categorizations
 
 `PER_level` is determined by `PER_ltm`:
 
-- `Low`: below `PER_LOW`.
-- `Mid`: from `PER_LOW` up to, but not including, `PER_MED`.
-- `High`: at least `PER_MED`.
+- `Low`: below 8.
+- `Mid`: from 8 up to, but not including, 13.5.
+- `High`: at least 13.5.
 
 ### Market sentiment
 
@@ -138,11 +140,13 @@ Market sentiment combines the movement labels:
 
 Other combinations are labeled `-`.
 
-### Categorization
+### Categorizations
 
-The category is assigned from these inputs:
+Each categorization is calculated by its own subclass in `analysis/categorization.py` from `assess_data`. Results are stored in `assess_result.category` in subclass definition order. New subclasses can use letter grades from A through Z. The base class validates returned grades and provides safe access to nested and numeric inputs; subclasses own their own thresholds and rules. Optional inputs beyond `assess_data` can be passed as keyword arguments.
 
-| Category | `basics` | `opincome_growth` | `PER_level` | `soundness` |
+`Low_PER` preserves the existing rule:
+
+| Grade | `basics` | `opincome_growth` | `PER_level` | `soundness` |
 | --- | --- | --- | --- | --- |
 | `A` | True | True | Low | True |
 | `B` | True | True | Low | False |
@@ -150,4 +154,24 @@ The category is assigned from these inputs:
 | `C` | True | True | High or NA | Any |
 | `D` | Any | Any | Any | Any |
 
-This preserves the existing categories except that a former `A` becomes `B` when `soundness` is false.
+`High_opic_growth` grades `assess_data.opincome.growth(%)` directly: A at 7 or above, B at 3 or above, C at 0 or above, and D below 0 or when unavailable.
+
+### 분류 (한국어)
+
+각 분류는 `analysis/categorization.py`의 `Categorization` 하위 클래스로 정의합니다. 하위 클래스는 `assess_data`를 받고, A부터 Z까지 한 글자 등급을 반환합니다. 기반 클래스는 등급을 검증하고 중첩 값과 숫자를 안전하게 읽는 공통 기능을 제공합니다. 각 하위 클래스가 자체 기준값과 판정 규칙을 소유하며, `assess_data` 외 입력은 선택적인 키워드 인자로 전달할 수 있습니다. 결과는 `assess_result.category`에 클래스 정의 순서대로 저장합니다.
+
+`Low_PER`는 기존 규칙을 유지합니다.
+
+평가 지표(`opincome_growth`, `PER_level`, `soundness`)의 기준은 `sector_analysis.py`에 별도로 둡니다. 분류 규칙에서 같은 숫자를 사용해도 해당 하위 클래스에 독립적으로 정의하며, 평가 코드가 하위 클래스의 상수를 가져오지 않습니다.
+
+| 등급 | 기초 조건 | 영업이익 성장 조건 | PER | 재무건전성 |
+| --- | --- | --- | --- | --- |
+| `A` | 참 | 참 | Low (< 8) | 참 |
+| `B` | 참 | 참 | Low (< 8) | 거짓 |
+| `B` | 참 | 참 | Mid (8 이상 13.5 미만) | 무관 |
+| `C` | 참 | 참 | High (13.5 이상) 또는 결측 | 무관 |
+| `D` | 무관 | 무관 | 무관 | 무관 |
+
+기초 조건은 최근 4개 분기 영업이익이 양수이고, 최신 분기가 비교 기준을 충족하며, 영업이익 기울기가 양수일 때 참입니다. 성장 조건은 분기 성장률이 5% 이상이거나 최근 4개 분기 및 LTM 영업이익률이 모두 15% 이상일 때 참입니다. 재무건전성은 유동비율이 150%를 초과하고 비영업손익 비율이 -25%를 초과할 때 참입니다.
+
+`High_opic_growth`는 `assess_data.opincome.growth(%)`만으로 등급을 정합니다. 7% 이상은 A, 3% 이상은 B, 0% 이상은 C, 0% 미만이거나 성장률이 없으면 D입니다.

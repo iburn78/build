@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 from urllib.parse import quote
+from build.analysis.categorization import Categorization
 
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "data" / "build" / "profiles"
 DATA_DIR = PROFILES_DIR.parents[1]
@@ -16,6 +17,15 @@ CATEGORY_COLORS = {
     "C": "#64B5F6",  # light blue
     "D": "#8A8F98",  # gray
 }
+_EXTRA_CATEGORY_COLORS = (
+    "#2E7D32", "#8E24AA", "#EF6C00", "#00838F", "#C62828", "#5D4037",
+    "#3949AB", "#7CB342", "#D81B60", "#039BE5", "#6D4C41", "#546E7A",
+)
+CATEGORY_COLORS.update({
+    grade: _EXTRA_CATEGORY_COLORS[(index - 4) % len(_EXTRA_CATEGORY_COLORS)]
+    for index, grade in enumerate(Categorization.LETTERS)
+    if grade not in CATEGORY_COLORS
+})
 PLOT_STYLE = {
     "marker_size": 4,
     "label_position": "top right",
@@ -58,6 +68,7 @@ def build_profile_plot_data() -> dict:
         "per_bound": PER_BOUND,
         "opmargin_bound": OPMARGIN_BOUND,
         "category_colors": CATEGORY_COLORS,
+        "categorizations": Categorization.available(),
         "plot_style": PLOT_STYLE,
         "points": rows,
         "title": "Profiles",
@@ -98,6 +109,7 @@ def build_collection_plot_data(model_type: str) -> dict:
         "per_bound": PER_BOUND,
         "opmargin_bound": OPMARGIN_BOUND,
         "category_colors": CATEGORY_COLORS,
+        "categorizations": Categorization.available(),
         "plot_style": PLOT_STYLE,
         "points": rows,
         "title": label,
@@ -112,19 +124,26 @@ def make_mp_point(label: str, code: str, financials: dict | None, page_path: Pat
     if margin is not None:
         margin = margin / 100
     per = (assess_data.get("PER") or {}).get("PER_ltm")
-    category = (financials.get("assess_result") or {}).get("category")
+    assess_result = financials.get("assess_result") or {}
+    saved_categorizations = assess_result.get("category")
+    if isinstance(saved_categorizations, dict):
+        categorizations = saved_categorizations
+    elif isinstance(saved_categorizations, str):
+        # Read the legacy scalar only as the old Low_PER result.
+        categorizations = {"Low_PER": saved_categorizations}
+    else:
+        categorizations = {}
+    category = categorizations.get("Low_PER")
 
     try:
         x, y = float(margin), float(per)
     except (TypeError, ValueError):
         return None
-    if category not in CATEGORY_COLORS:
-        return None
-
     relative_page = page_path.with_suffix(".html").relative_to(DATA_DIR).as_posix()
     return {
         "label": label,
         "category": category,
+        "categorizations": categorizations,
         "opmargin_ltm": x,
         "PER_ltm": y,
         "code": code,
@@ -231,18 +250,22 @@ def build_model_plot_data(model_type: str, model_key: str) -> dict:
     return {
         "per_bound": PER_BOUND,
         "category_colors": CATEGORY_COLORS,
+        "categorizations": Categorization.available(),
         "points": points,
         "title": f"Margin vs PER — {model_key}",
     }
 
 
-def draw_mp_plot(points: list[dict], title: str):
+def draw_mp_plot(points: list[dict], title: str, categorization: str = "Low_PER"):
     """Return a Plotly scatter figure. Legend clicks toggle each category."""
     import plotly.graph_objects as go
 
     traces = []
     for category, color in CATEGORY_COLORS.items():
-        category_points = [point for point in points if point["category"] == category]
+        category_points = [
+            point for point in points
+            if (point.get("categorizations") or {}).get(categorization) == category
+        ]
         if category_points:
             traces.append(go.Scatter(
                 x=[point["opmargin_ltm"] for point in category_points],
@@ -294,7 +317,7 @@ def draw_mp_plot(points: list[dict], title: str):
             font={"size": 16, "color": "#64748b"},
         )
     figure.update_layout(
-        title=title,
+        title=f"{title} — {categorization}",
         template="plotly_white",
         autosize=True,
         margin={"t": 55, "r": 25, "b": 90, "l": 95},

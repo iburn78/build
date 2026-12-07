@@ -115,11 +115,16 @@ from build.models.settings import (
     INDIVIDUAL_PLOT_PERIOD_SHORT,
     PROFILES_DIR,
 )
+from build.analysis.categorization import Categorization
 
 # ASSESS parameters
+# Assessment indicators own these values. Matching numbers in a categorization
+# are intentionally defined in that categorization, not imported from here.
+# 평가 지표는 자체 기준값을 사용합니다. 분류 기준과 같은 값이어도 여기서
+# 가져오지 않고 각 분류 클래스에 독립적으로 정의합니다.
 OPINCOME_GROWTH_PERCENT = 5
 ALLOWED_FLUCTUATION_PERCENT = 10 
-OPMARGIN_THRESHOLD_PERCENT = 15 
+OPMARGIN_THRESHOLD_PERCENT = 15
 PER_LOW = 8
 PER_MED = 13.5
 VOLATILITY_THRESHOLD_PERCENT = 25
@@ -624,15 +629,15 @@ class SectorAnalysis:
             - slope > 0
         
         - opincome_growth: True
-            - opincome.growth(%) >= OPINCOME_GROWTH_PERCENT (or)
-            - 최근 4개 분기 이익률과 LTM 이익률 모두 >= OPMARGIN_THRESHOLD_PERCENT
+            - opincome.growth(%) >= 5% per quarter (or)
+            - 최근 4개 분기 이익률과 LTM 이익률 모두 >= 15%
         
         - PER: 
             - PER_ltm default
             - PER_ltm: 직전 4개 분기 OP Income의 합 대비, 해당시점의 Marcap
             - PER_qx4: 최근 분기 data로 연간 추정 (x4)
             - PER_fwd: (start_date 부터) opincome의 regression으로 extrapolate한 미래 4개 분기 데이터 추정 (직전분기 데이터는 미포함)
-            > Low, Mid, High로 구분 (기준: PER_LOW, PER_MID)
+            > Low (< 8), Mid (8~13.5), High (>= 13.5)
 
         - volatility_movement/amount_movement: 
             > volatility: measure_to_base(%) > VOLATILITY_THRESHOLD_PERCENT이면 Up
@@ -645,11 +650,15 @@ class SectorAnalysis:
             - indp_long, indp_short: 각 기간 동안 individual item의 일별 Marcap 수익률을 Marcap 합계의 수익률에 대비하여 계산
                 * profile/segment level dedupe 수행하지 않은 단순 sum
 
-        - soundness: both latest-quarter FS ratios exceed their thresholds
+        - soundness: liquid_ratio(%) > 150 and non_opincome_ratio(%) > -25
+        - soundness: 유동비율 > 150%, 비영업손익 비율 > -25%일 때 참
 
-        - category:
-            basics and opincome_growth are required; Low PER is A when soundness
-            is true and B otherwise, Mid PER is B, High/other PER is C, else D
+        - category: ordered mapping from subclass name to its A-Z letter grade
+          in the definition order in analysis/categorization.py
+        - category: analysis/categorization.py 하위 클래스 정의 순서로 저장하는
+          클래스 이름 및 A~Z 등급 사전
+            - Low_PER: 기존 기초/성장 조건을 적용하고 PER와 재무건전성에 따라 A~D 결정
+            - High_opic_growth: 성장률 7% 이상 A, 3% 이상 B, 0% 이상 C, 그 미만은 D
     '''
 
     def _build_shape(self, fd_list):
@@ -864,25 +873,12 @@ class SectorAnalysis:
         elif amount == 'Dn' and volatility == 'Dn': market_sentiment = 'consumed' # events consumed
         elif amount == 'Dn' and volatility == 'Up': market_sentiment = 'speculation' # speculation present
 
-        # --------------------------------------------
-        # categorization
-        # --------------------------------------------
-        if not (basics and opincome_growth):
-            category = 'D'
-        elif PER_level == 'Low':
-            # Soundness promotes the existing A condition; otherwise it is B.
-            category = 'A' if soundness else 'B'
-        elif PER_level == 'Mid':
-            category = 'B'
-        else:
-            category = 'C'
-
         self.assess_result = {
             'basics': basics,
             'opincome_growth': opincome_growth,
             'soundness': soundness,
             'PER_level': PER_level,
-            'category': category,
+            'category': Categorization.classify_all(self.assess_data),
             'alpha_level': alpha_level,
             'volatility_level': volatility,
             'amount_level': amount,
