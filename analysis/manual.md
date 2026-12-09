@@ -1,134 +1,147 @@
 # Financial Analysis Reference
 
-This manual describes the units, calculations, and assessment rules used in generated financial analyses.
+This document explains the units, calculations, and rules used in financial analyses.
 
 ## Shared metadata
 
-- `meta.unit` is the scale used for monetary financial values. For example, with the default unit of ₩1 billion, a value of `1` represents ₩1 billion.
-- `meta.start_date` is the first date used for quarterly operating-income trend calculations.
-- `MEASURE_PERIOD` is the recent comparison window. `BASE_PERIOD` is the maximum number of valid observations considered, including the recent window.
-- Zero and non-finite observations are omitted by `calc_increment()`.
+- `meta.unit`: Monetary scale. For example, with ₩1 billion as the unit, `1` means ₩1 billion.
+- `meta.start_date`: Starting date for quarterly operating-income trends.
+- `MEASURE_PERIOD`: Number of recent valid observations.
+- `BASE_PERIOD`: Maximum number of observations, including the recent period.
+- Zero and non-finite values are excluded by `calc_increment()`.
 
 ## Financial data
 
 ### `shape`
 
-- `shape.financials` contains monetary values scaled by `meta.unit`.
-- `shape.share` contains each member's share of the group's latest market capitalization and quarterly revenue, plus its rank.
-- Operating-income share uses only positive member operating income in its denominator. Operating-income ranks still include negative values.
+- `shape.financials`: Financial values scaled by `meta.unit`.
+- `shape.share`: Each member's share of group market cap and quarterly revenue, with rank.
+- Operating-income share uses only positive values in its denominator. Rankings include negative values.
 
 ### `assess_data.opincome`
 
-Quarterly financial data may be forward-filled when a new quarter has not yet been reported.
+Quarterly data may be forward-filled until new results are reported.
 
-- `positive_ltm`: true when each of the latest four quarterly operating-income values is positive.
-- `higher(comp)`: true when the latest quarter is at least `100 - ALLOWED_FLUCTUATION_PERCENT` percent of the greater of the previous quarter and the same quarter a year earlier.
-- `slope`: linear-regression slope of quarterly operating income from `meta.start_date`, in `meta.unit` per quarter.
-- `growth(%)`: `slope / mean quarterly operating income × 100` over that same period. This is a percentage per quarter.
+- `positive_ltm`: True if all latest four quarterly operating-income values are positive.
+- `higher(comp)`: True if the latest quarter is at least `100 - ALLOWED_FLUCTUATION_PERCENT` percent of the greater of the previous quarter and the same quarter last year.
+- `slope`: Linear-regression slope of quarterly operating income since `meta.start_date`, in `meta.unit` per quarter.
+- `growth(%)`: Slope divided by average quarterly operating income, multiplied by 100. Expressed as percentage per quarter.
 
 ### `assess_data.opmargin`
 
-- The quarterly entries are operating margins for the latest four quarters, stored as percentage values.
-- `ltm(%)` is the total operating income divided by total revenue for the latest four quarters, multiplied by 100.
+- Quarterly operating margins: Latest four quarters, in percent.
+- `ltm(%)`: Total operating income divided by total revenue over the latest four quarters, multiplied by 100.
 
 ### `assess_data.volatility` and `assess_data.amount`
 
-Both use `measure_to_base(%)` to compare a recent mean with the preceding baseline mean:
+Both compare the recent average with the preceding baseline average:
 
-```text
-measure_to_base(%) = recent-window mean / preceding-baseline mean × 100
-```
+\`measure_to_base(%) = recent mean / baseline mean × 100\`
 
-A result of `100` means the recent mean equals the baseline mean.
-
-- Volatility uses the absolute daily percentage change in market capitalization.
-- Amount uses daily trading amount, scaled by `meta.unit`.
-- The latest `MEASURE_PERIOD` valid non-zero observations form the recent window. The preceding observations within `BASE_PERIOD` form the baseline.
+- `100`: No change from baseline.
+- Volatility: Absolute daily market-cap percentage change.
+- Amount: Daily trading amount, scaled by `meta.unit`.
+- The latest `MEASURE_PERIOD` valid non-zero observations form the recent period. Earlier observations within `BASE_PERIOD` form the baseline.
 
 ### `assess_data.alpha_beta`
 
-- For `from_start_date`, `base_period`, and `measure_period`, the benchmark is the KOSPI closing price (`kospi['Close']`); company market-cap returns are compared with KOSPI returns.
-- `alpha(%)` is the estimated daily excess return, expressed in percentage points.
-- `beta` is the dimensionless market sensitivity estimated from daily returns.
-- `from_start_date`, `base_period`, and `measure_period` contain estimates using the corresponding history windows.
-- `indp_long` and `indp_short` compare each member's market-cap returns over the corresponding `meta.indp_long` and `meta.indp_short` windows with the return of the group's summed market capitalization. The group sum does not deduplicate profiles or segments.
+KOSPI closing prices (`kospi['Close']`) are used as the benchmark.
+
+- `alpha(%)`: Estimated daily excess return, in percentage points.
+- `beta`: Sensitivity to daily KOSPI returns.
+- `from_start_date`, `base_period`, and `measure_period`: Estimates using their respective history periods.
+- `indp_long` and `indp_short`: Compare each member's market-cap returns with the group's summed market-cap returns over `meta.indp_long` and `meta.indp_short`.
+- Group market cap is summed without deduplicating profiles or segments.
 
 ### `assess_data.foreign_holding`
 
-#### Data source and shared rules
+#### Data and calculations
 
-- The financials collector downloads daily foreign retention rates (`ForeignHold`) from Naver and saves timestamped `prices_*.feather`, `volumes_*.feather`, and `fh_*.feather` snapshots. The data project's `data.tools.load.load_foreign_holding_data()` reads the latest FH snapshot from `market` and caches it once per Python process; build assessment code applies the model-specific FH rules.
-- `foreign_holding(%)` is the latest available non-null FH value, rounded to one decimal place.
-- Correlations compare daily market capitalization (`marcap`) with FH using exact matching dates. Missing values and unmatched dates are dropped; there is no forward-fill or nearest-date matching.
-- Before correlation, observations after the latest available FH date are excluded. `corr(base_period)` and `corr(measure_period)` use the latest respective number of paired observations. Pearson correlation is rounded to two decimals; it is `null` if fewer than two pairs remain or either series has no variation.
+- Daily foreign holding rates (`ForeignHold`) are collected from Naver and saved as timestamped `fh_*.feather` snapshots.
+- `load_foreign_holding_data()` loads the latest snapshot from `market` and caches it once per Python process.
+- `foreign_holding(%)`: Latest non-null value, rounded to one decimal place.
+- Correlations compare daily market cap (`marcap`) with foreign holding using exact matching dates. Missing values and unmatched dates are excluded. No forward-fill or nearest-date matching is used.
+- Dates after the latest available foreign-holding date are excluded.
+- `corr(base_period)` and `corr(measure_period)`: Pearson correlations over the latest respective number of paired observations, rounded to two decimals.
+- Correlation is `null` if fewer than two pairs remain or either series has no variation.
 
-#### Model-specific FH series
+#### Foreign-holding series by model
 
-| Model | FH series used |
+| Model | Series used |
 | --- | --- |
-| Profile (`pr`) | The profile's own security code. |
-| Segment (`seg`) | The parent profile's security code; when saved profile FH assessment values are available, the segment reuses them. |
-| Component | Market-cap-weighted average of available member profile FH series. |
-| ValueChain | Market-cap-weighted average of unique profile codes represented by its component/value-chain tree. |
+| Profile (`pr`) | Its own security code. |
+| Segment (`seg`) | Parent profile's security code. Reuses saved profile assessment values when available. |
+| Component | Market-cap-weighted average of available member profiles. |
+| ValueChain | Market-cap-weighted average of unique profile codes in its component/value-chain tree. |
 
-For Component and ValueChain averages, each profile's saved market cap is its weight. Missing, invalid, or zero market caps use the mean positive market cap among the aggregate's eligible profiles; if none have a usable cap, weights are equal. At each date, only profiles with FH data that day contribute, and weights are renormalized across those profiles.
+For Component and ValueChain:
+
+- Each profile's saved market cap is its weight.
+- Missing, invalid, or zero market caps use the mean positive market cap of eligible profiles.
+- If no usable market caps exist, equal weights are used.
+- Each date includes only profiles with available foreign-holding data. Weights are renormalized accordingly.
 
 #### Limitations
 
-- The market-cap and FH series can represent different things. Market cap is summed from the model's financial members and can be partial for segments; FH is derived separately from profile-level security data and aggregate inclusion/weighting rules. A date match does not make their coverage or level equivalent.
-- Treat the correlations as indicative associations between the model's market-cap series and its derived FH series, not as a like-for-like measure of foreign ownership versus the same underlying market-cap basket.
-- Aggregate FH depends on saved profile market caps and on which member FH values are available on each date. The included member set can therefore change over time.
+Market cap and foreign holding may represent different sets of securities. Market cap comes from financial members and may be incomplete for segments, while foreign holding is derived separately from profile-level data.
+
+Therefore:
+
+- Correlations indicate association, not a like-for-like ownership relationship.
+- Aggregate foreign holding depends on saved market caps and available member data.
+- The included member set and weights may change over time.
 
 ### `assess_data.PER`
 
-- `PER_ltm`: current market capitalization divided by operating income for the latest four quarters.
-- `PER_qx4`: current market capitalization divided by the latest quarter's operating income annualized by multiplying by four.
-- `PER_fwd`: current market capitalization divided by projected operating income for the next four quarters, based on the quarterly operating-income regression slope. The latest reported quarter is excluded from the projection.
+- `PER_ltm`: Current market cap divided by operating income over the latest four quarters.
+- `PER_qx4`: Current market cap divided by latest quarterly operating income multiplied by four.
+- `PER_fwd`: Current market cap divided by projected operating income for the next four quarters, based on the quarterly regression slope. The latest quarter is excluded from the projection.
 
 ## Assessment rules
 
 ### Basics
 
-`basics` is true when all three conditions hold:
+`basics` is true when all conditions are met:
 
-- Operating income was positive in each of the latest four quarters.
-- Latest quarterly operating income meets the `higher(comp)` comparison.
-- The quarterly operating-income slope is positive.
+- Operating income is positive in each of the latest four quarters.
+- Latest quarterly operating income passes `higher(comp)`.
+- Operating-income slope is positive.
 
-### Operating-income growth flag
+### Operating-income growth
 
-`opincome_growth` is true when either condition holds:
+`opincome_growth` is true when either condition is met:
 
-- `opincome.growth(%)` is at least 5% per quarter.
-- Each of the latest four quarterly operating margins and the LTM operating margin is at least 15%.
+- Quarterly operating-income growth is at least 5%.
+- All latest four quarterly operating margins and the LTM operating margin are at least 15%.
 
 ### Soundness
 
-`soundness` is true only when both latest-quarter statement ratios exceed their thresholds:
+`soundness` is true only when both latest-quarter ratios pass:
 
 - `liquid_ratio(%)` > 150%.
 - `non_opincome_ratio(%)` > -25%.
 
-If either ratio is unavailable, `soundness` is false.
+Missing values result in `false`.
 
-These are assessment flags computed in `sector_analysis.py`. A categorization may use the same numeric cutoffs as its own class constants; the assessment code does not import those subclass constants.
+These flags are calculated in `sector_analysis.py`. Categorization classes may use the same thresholds independently.
 
 ### Movement labels
 
-- Volatility is `Up` or `Dn` when `measure_to_base(%)` is more than `VOLATILITY_THRESHOLD_PERCENT` above or below `100`, respectively.
-- Trading amount uses the same comparison with `AMOUNT_DAILY_THRESHOLD_PERCENT`.
-- `alpha_level` compares daily `alpha(%)` with `±ALPHA_DAILY_THRESHOLD_PERCENT`.
+- Volatility: `Up` or `Dn` when `measure_to_base(%)` exceeds the upper or lower `VOLATILITY_THRESHOLD_PERCENT` around 100.
+- Trading amount: Same rule using `AMOUNT_DAILY_THRESHOLD_PERCENT`.
+- `alpha_level`: Compares daily `alpha(%)` with `±ALPHA_DAILY_THRESHOLD_PERCENT`.
 
-### Valuation and categorizations
+### Valuation
 
 `PER_level(ltm)`:
-- `Low`: below 8.
-- `Mid`: from 8 up to, but not including, 13.5.
-- `High`: at least 13.5.
+
+- `Low`: Below 8.
+- `Mid`: 8 to below 13.5.
+- `High`: 13.5 or above.
 
 ### Market sentiment
 
-Market sentiment combines the movement labels:
+Sentiment combines trading amount and volatility:
 
 | Amount | Volatility | Sentiment |
 | --- | --- | --- |
@@ -136,24 +149,25 @@ Market sentiment combines the movement labels:
 | Up | Up | `unstable` |
 | Dn | Dn | `consumed` |
 | Dn | Up | `speculation` |
+| Other | Other | `-` |
 
-Other combinations are labeled `-`.
+## Categorizations
 
-### Categorizations
+### `Low_PER`
 
-`Low_PER`:
-
-| Grade | `basics` | `opincome_growth` | `PER_level(ltm)` | `soundness` |
+| Grade | Basics | Growth | PER level | Soundness |
 | --- | --- | --- | --- | --- |
-| `A` | True | True | Low | True |
-| `B` | True | True | Low | False |
-| `B` | True | True | Mid | Any |
-| `C` | True | True | High or NA | Any |
-| `D` | Any | Any | Any | Any |
+| A | True | True | Low | True |
+| B | True | True | Low | False |
+| B | True | True | Mid | Any |
+| C | True | True | High or NA | Any |
+| D | All other cases | | | |
 
-`High_opic_growth`:
+### `High_opic_growth`
 
-- `basics` and `assess_data.opincome.growth(%)` >= 20: A
-- `basics` and `assess_data.opincome.growth(%)` >= 10: B
-- `basics` and `assess_data.opincome.growth(%)` >= 0: C
-- else: D
+| Grade | Conditions |
+| --- | --- |
+| A | `basics` and growth ≥ 20% |
+| B | `basics` and growth ≥ 10% |
+| C | `basics` and growth ≥ 0% |
+| D | All other cases |
