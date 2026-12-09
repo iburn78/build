@@ -141,7 +141,7 @@ Other combinations are labeled `-`.
 
 ### Categorizations
 
-Each categorization is calculated by its own subclass in `analysis/categorization.py`. Results are stored in `financials.category`, after `financials.assess_result`, in subclass definition order. New subclasses can use letter grades from A through Z. Every subclass receives `shape`, `assess_data`, and `assess_result` mappings, even when empty; additional model context can be passed as keyword inputs. Use `get_value(root, *path)` to read a raw value from any input mapping. For example, `self.get_value("assess_data", "opincome", "growth(%)")` reads growth, while `self.get_value("shape", "financials", "marcap")` reads market capitalization. Values retain their stored type, so a subclass can use them according to their known type.
+`Low_PER`:
 
 | Grade | `basics` | `opincome_growth` | `PER_level(ltm)` | `soundness` |
 | --- | --- | --- | --- | --- |
@@ -151,4 +151,9 @@ Each categorization is calculated by its own subclass in `analysis/categorizatio
 | `C` | True | True | High or NA | Any |
 | `D` | Any | Any | Any | Any |
 
-`High_opic_growth` grades `assess_data.opincome.growth(%)` directly: A at 20 or above, B at 10 or above, C at 0 or above, and D below 0 or when unavailable.
+`High_opic_growth`:
+
+- `basics` and `assess_data.opincome.growth(%)` >= 20: A
+- `basics` and `assess_data.opincome.growth(%)` >= 10: B
+- `basics` and `assess_data.opincome.growth(%)` >= 0: C
+- else: D
