@@ -1,4 +1,3 @@
-from datetime import datetime
 import threading
 import time
 
@@ -21,16 +20,6 @@ def _wait_for_request_slot():
         if wait > 0:
             time.sleep(wait)
         _last_request_started = time.monotonic()
-
-
-def _log_fh_retry(symbol, attempt, max_attempts, delay):
-    """Log retries for bulk FH downloads without coupling logging to fetching."""
-    print(
-        f"[{datetime.now():%Y-%m-%d %H:%M:%S}] "
-        f"Retrying {symbol} after a transient request error "
-        f"(attempt {attempt}/{max_attempts}) in {delay:g}s.",
-        flush=True,
-    )
 
 
 def fetch_code_fh(symbol, start=None, end=None, on_retry=None):

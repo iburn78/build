@@ -81,19 +81,13 @@ def _same_signature(*dicts):
     signature = _dict_signature(dicts[0])
     return all(_dict_signature(d) == signature for d in dicts[1:])
 
-def _align_dicts(*dicts, _path=()):
+def _align_dicts(*dicts):
     keys = list(dict.fromkeys(key for data in dicts for key in data))
 
     result = [dict(d) for d in dicts]
 
     for key in keys:
         values = [d.get(key) for d in dicts]
-        if _path == ("assess_result",) and key == "category":
-            values = [
-                {"Low_PER": value} if isinstance(value, str) else value
-                for value in values
-            ]
-
         # If at least one value is a dict, recursively align them.
         dict_values = [v for v in values if isinstance(v, dict)]
 
@@ -101,7 +95,7 @@ def _align_dicts(*dicts, _path=()):
             aligned = _align_dicts(*[
                 v if isinstance(v, dict) else {}
                 for v in values
-            ], _path=(*_path, key))
+            ])
 
             for d, value in zip(result, aligned):
                 d[key] = value
@@ -217,8 +211,7 @@ def _render_rows(
             "basics",
             "opincome_growth",
             "soundness",
-            "PER_level",
-            "category",
+            "PER_level(ltm)",
             "alpha_level",
             "volatility_level",
             "amount_level",

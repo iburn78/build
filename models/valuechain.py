@@ -252,6 +252,7 @@ class ValueChain(JsonModel):
                 "shape": {},
                 "assess_data": {},
                 "assess_result": {},
+                "category": {},
             }
             self._subitems_financials_processed = self._get_subitems_financials()
             self._pending_financials_analysis = None

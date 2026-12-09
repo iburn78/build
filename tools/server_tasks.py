@@ -27,14 +27,27 @@ def run_task(request):
         from build.analysis.mp_plot import build_model_plot_data, draw_mp_plot
 
         data = build_model_plot_data(request["type"], request["key"])
-        categorization = request.get("categorization") or data["categorizations"][0]
+        if not data["categorizations"]:
+            raise ValueError("No categorizations are available.")
+        default_categorization = data.get("default_categorization")
+        if default_categorization not in data["categorizations"]:
+            default_categorization = data["categorizations"][0]
+        categorization = request.get("categorization") or default_categorization
         if categorization not in data["categorizations"]:
             raise ValueError(f"Unknown categorization: {categorization}")
+        x_axis = request.get("x_axis") or data["selected_x_axis"]
+        y_axis = request.get("y_axis") or data["selected_y_axis"]
+        if x_axis not in data["x_axis_options"] or y_axis not in data["y_axis_options"]:
+            raise ValueError("Unknown MP plot axis selection.")
         return {
             "categorizations": data["categorizations"],
             "selected_categorization": categorization,
+            "x_axis_options": data["x_axis_options"],
+            "y_axis_options": data["y_axis_options"],
+            "selected_x_axis": x_axis,
+            "selected_y_axis": y_axis,
             "figure": json.loads(
-                draw_mp_plot(data["points"], data["title"], categorization).to_json()
+                draw_mp_plot(data["points"], data["title"], categorization, x_axis, y_axis).to_json()
             ),
         }
 

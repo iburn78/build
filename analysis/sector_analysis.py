@@ -3,11 +3,7 @@ from functools import lru_cache
 import json
 from typing import ClassVar, Literal
 from threading import RLock
-
 import matplotlib
-# This project renders financial charts to files; it does not need GUI windows.
-matplotlib.use("Agg")
-
 import numpy as np
 import pandas as pd
 from datetime import datetime
@@ -16,57 +12,58 @@ import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.ticker import FuncFormatter
 from data.tools import load
+from data.tools.load import load_foreign_holding_data
 from data.tools.tools import set_KoreanFonts
 from build.tools.tools import df_krx, get_id, get_name
 from build.tools.analysis_tools import DEFAULT_KRW_UNIT, KRW_UNIT_KR, is_volume_cutoff_required, get_slope_intercept, round_sig, calc_increment, calc_alpha_beta, add_dfs
+from build.models.settings import BASE_PERIOD, MEASURE_PERIOD, INDIVIDUAL_PLOT_PERIOD_LONG, INDIVIDUAL_PLOT_PERIOD_SHORT, PROFILES_DIR
+from build.analysis.categorization import Categorization
 
-'''
-ma: Marcap (until last day if is_volume_cutoff_required == True; if strict False then include today if it is after 12:00), Amount
-outshares: # shares outstanding
-volume: # shares traded 
-amount: money amount traded (in a period)
-slope: liear regression over all periods since start_date
-recent_inc: comparing last 2 priods (e.g., last period movement)
-ltm: last twelve months (last 4 qurarters)
-aggregation: d, w, m, q (refer to the BLOCK_MAP)
-'''
+# ------------------------------------------------------------------------
+# Variables
+# ma: Marcap (until last day if is_volume_cutoff_required == True; if strict False then include today if it is after 12:00), Amount
+# outshares: # shares outstanding
+# volume: # shares traded 
+# amount: money amount traded (in a period)
+# slope: liear regression over all periods since start_date
+# recent_inc: comparing last 2 priods (e.g., last period movement), rm: marcap and ra: amount
+# ltm: last twelve months (last 4 qurarters)
+# aggregation: d, w, m, q (refer to the BLOCK_MAP)
+DEFAULT_AGGREGATION = 'd'
+DEFAULT_START_DATE = '2024-01-01'
+
+# ASSESS parameters
+OPINCOME_GROWTH_PERCENT = 5
+ALLOWED_FLUCTUATION_PERCENT = 10 
+OPMARGIN_THRESHOLD_PERCENT = 15
+PER_LOW = 8
+PER_MED = 13.5
+VOLATILITY_THRESHOLD_PERCENT = 25
+AMOUNT_DAILY_THRESHOLD_PERCENT = 25 
+ALPHA_DAILY_THRESHOLD_PERCENT = 0.5  # alpha is stored in percentage points
+LIQUID_RATIO_THRESHOLD_PERCENT = 150
+NON_OPINCOME_THRESHOLD_PERCENT = -25
+# ------------------------------------------------------------------------
 
 prices = load.get_prices()
 volumes = load.get_volumes()
 fr_main_db = load.get_fr_main_db()
 kospi, kosdaq, kospi200 = load.get_market_index()
 
-DEFAULT_AGGREGATION = 'd'
-DEFAULT_START_DATE = '2024-01-01'
-FH_DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "market"
+_FR_QCOLS = sorted(c for c in fr_main_db.columns if 'Q' in c)
+_FR_QUARTER_MAP = {
+    '1Q': '01-01',
+    '2Q': '04-01',
+    '3Q': '07-01',
+    '4Q': '10-01',
+}
+_FR_DATECOLS = [
+    pd.Timestamp(f'{year}-{_FR_QUARTER_MAP[q]}')
+    for year, q in (col.split('_') for col in _FR_QCOLS)
+]
+matplotlib.use("Agg") # This project renders financial charts to files; it does not need GUI windows.
+
 _FH_PROFILE_ASSESS_CACHE = {}
-
-
-@lru_cache(maxsize=1)
-def load_foreign_holding_data():
-    """Load the latest available FH snapshot once; never generate missing data."""
-    snapshots = {}
-    for path in FH_DATA_DIR.glob("fh_*.feather"):
-        timestamp = path.name[len("fh_"):-len(".feather")]
-        try:
-            datetime.strptime(timestamp, "%Y-%m-%d_%H%M")
-        except ValueError:
-            continue
-        snapshots[timestamp] = path
-    if not snapshots:
-        return pd.DataFrame(dtype=float), None
-
-    timestamp = max(snapshots)
-    try:
-        fh_df = pd.read_feather(snapshots[timestamp]).set_index("Date")
-    except (OSError, EOFError, ValueError):
-        return pd.DataFrame(dtype=float), None
-
-    fh_df.index = pd.to_datetime(fh_df.index, errors="coerce")
-    fh_df.columns = fh_df.columns.map(str)
-    fh_df.sort_index(inplace=True)
-    return fh_df, timestamp.replace("_", " ")
-
 
 @lru_cache(maxsize=1)
 def load_profile_foreign_holding_metadata():
@@ -108,42 +105,6 @@ def load_profile_foreign_holding_metadata():
         metadata[code]["foreign_holding_data"] = dict(foreign_data)
     return metadata
 
-from build.models.settings import (
-    BASE_PERIOD,
-    MEASURE_PERIOD,
-    INDIVIDUAL_PLOT_PERIOD_LONG,
-    INDIVIDUAL_PLOT_PERIOD_SHORT,
-    PROFILES_DIR,
-)
-from build.analysis.categorization import Categorization
-
-# ASSESS parameters
-# Assessment indicators own these values. Matching numbers in a categorization
-# are intentionally defined in that categorization, not imported from here.
-# 평가 지표는 자체 기준값을 사용합니다. 분류 기준과 같은 값이어도 여기서
-# 가져오지 않고 각 분류 클래스에 독립적으로 정의합니다.
-OPINCOME_GROWTH_PERCENT = 5
-ALLOWED_FLUCTUATION_PERCENT = 10 
-OPMARGIN_THRESHOLD_PERCENT = 15
-PER_LOW = 8
-PER_MED = 13.5
-VOLATILITY_THRESHOLD_PERCENT = 25
-AMOUNT_DAILY_THRESHOLD_PERCENT = 25 
-ALPHA_DAILY_THRESHOLD_PERCENT = 0.5  # alpha is stored in percentage points
-LIQUID_RATIO_THRESHOLD_PERCENT = 150
-NON_OPINCOME_THRESHOLD_PERCENT = -25
-
-_FR_QCOLS = sorted(c for c in fr_main_db.columns if 'Q' in c)
-_FR_QUARTER_MAP = {
-    '1Q': '01-01',
-    '2Q': '04-01',
-    '3Q': '07-01',
-    '4Q': '10-01',
-}
-_FR_DATECOLS = [
-    pd.Timestamp(f'{year}-{_FR_QUARTER_MAP[q]}')
-    for year, q in (col.split('_') for col in _FR_QCOLS)
-]
 
 def _per_ratio(marcap, opincome):
     """Return PER values, treating negative or undefined ratios as NaN."""
@@ -380,6 +341,7 @@ class SectorAnalysis:
         self.shape = {}
         self.assess_data = {}
         self.assess_result = {}
+        self.category = {}
         self.last_qtr_fs: pd.Series | None = None
 
         self.financials = {}
@@ -404,6 +366,8 @@ class SectorAnalysis:
             'fh_date': self._fh_data[1],
         }
         self._foreign_holding_codes = foreign_holding_codes
+        self.assess_result = {}
+        self.category = {}
 
         self.ma_data = add_dfs([cd.ma_data for cd in fd_list], fill) # daily basis
         self.fr_data = add_dfs([cd.fr_data for cd in fd_list], fill) # quarterly basis
@@ -423,6 +387,7 @@ class SectorAnalysis:
             'shape': self.shape,
             'assess_data': self.assess_data,
             'assess_result': self.assess_result,
+            'category': self.category,
         }
 
         self.post_process(fd_list, **kwargs)
@@ -653,12 +618,9 @@ class SectorAnalysis:
         - soundness: liquid_ratio(%) > 150 and non_opincome_ratio(%) > -25
         - soundness: 유동비율 > 150%, 비영업손익 비율 > -25%일 때 참
 
-        - category: ordered mapping from subclass name to its A-Z letter grade
-          in the definition order in analysis/categorization.py
-        - category: analysis/categorization.py 하위 클래스 정의 순서로 저장하는
-          클래스 이름 및 A~Z 등급 사전
-            - Low_PER: 기존 기초/성장 조건을 적용하고 PER와 재무건전성에 따라 A~D 결정
-            - High_opic_growth: 성장률 7% 이상 A, 3% 이상 B, 0% 이상 C, 그 미만은 D
+    [category]
+        - mapping from categorization class name to its A-Z grade
+          in subclass definition order
     '''
 
     def _build_shape(self, fd_list):
@@ -838,12 +800,12 @@ class SectorAnalysis:
             and non_opincome_ratio > NON_OPINCOME_THRESHOLD_PERCENT
         )
 
-        # PER_level
+        # PER_level(ltm)
         per = self.assess_data['PER']
-        if per['PER_ltm'] < PER_LOW: PER_level = 'Low'
-        elif per['PER_ltm'] < PER_MED: PER_level = 'Mid'
-        elif per['PER_ltm'] >= PER_MED: PER_level = 'High'
-        else: PER_level = '(na)'
+        if per['PER_ltm'] < PER_LOW: PER_level_ltm = 'Low'
+        elif per['PER_ltm'] < PER_MED: PER_level_ltm = 'Mid'
+        elif per['PER_ltm'] >= PER_MED: PER_level_ltm = 'High'
+        else: PER_level_ltm = '(na)'
 
         # volatility movement in measure period
         vol = self.assess_data['volatility']
@@ -877,13 +839,17 @@ class SectorAnalysis:
             'basics': basics,
             'opincome_growth': opincome_growth,
             'soundness': soundness,
-            'PER_level': PER_level,
-            'category': Categorization.classify_all(self.assess_data),
+            'PER_level(ltm)': PER_level_ltm,
             'alpha_level': alpha_level,
             'volatility_level': volatility,
             'amount_level': amount,
             'market_sentiment': market_sentiment,
         }
+        self.category = Categorization.classify_all(
+            shape=self.shape,
+            assess_data=self.assess_data,
+            assess_result=self.assess_result,
+        )
     
     # =======================================================================================================================
     # Sub SA analyses

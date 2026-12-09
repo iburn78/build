@@ -1,16 +1,52 @@
 """Build interactive margin-versus-PER plots for models"""
 import json
+import math
 import sys
 from pathlib import Path
 from urllib.parse import quote
 from build.analysis.categorization import Categorization
+from build.models.settings import (
+    BASE_DATA_DIR,
+    PROFILES_DIR,
+    COMPONENTS_DIR,
+    VALUECHAINS_DIR,
+)
 
-PROFILES_DIR = Path(__file__).resolve().parents[2] / "data" / "build" / "profiles"
-DATA_DIR = PROFILES_DIR.parents[1]
-COMPONENTS_DIR = DATA_DIR / "build" / "components"
-VALUECHAINS_DIR = DATA_DIR / "build" / "valuechains"
-PER_BOUND = 40
-OPMARGIN_BOUND = 0.75
+# XY axes settings
+Y_AXIS_OPTIONS = {
+    "PER_ltm": {
+        "label": "PER (LTM)", "select_label": "PER (LTM)",
+        "data_path": ("PER", "PER_ltm"), "range": [0, 40],
+    },
+    "PER_fwd": {
+        "label": "PER (FWD)", "select_label": "PER (FWD)",
+        "data_path": ("PER", "PER_fwd"), "range": [0, 40],
+    },
+}
+X_AXIS_OPTIONS = {
+    "opmargin_ltm": {
+        "label": "Operating margin (LTM)",
+        "select_label": "Op margin (LTM)",
+        "data_path": ("opmargin(%)", "ltm"),
+        "range": [0, 75],
+        "tickformat": ".0f",
+        "ticksuffix": "%",
+    },
+    "opincome_growth": {
+        "label": "Operating income growth (%, per/wrt last qtr)",
+        "select_label": "Op income growth",
+        "data_path": ("opincome", "growth(%)"),
+        "range": [0, 40],
+        "tickformat": ".0f",
+        "ticksuffix": "%",
+    },
+}
+
+# defaults
+DEFAULT_CATEGORIZATION = "High_opic_growth"
+DEFAULT_Y_AXIS = "PER_ltm"
+DEFAULT_X_AXIS = "opmargin_ltm"
+
 CATEGORY_COLORS = {
     "A": "#003B73",  # dark blue
     "B": "#1976D2",  # blue
@@ -32,7 +68,6 @@ PLOT_STYLE = {
     "label_font_size": 12,
     "legend_tracegroupgap": 0,
 }
-
 
 def build_profile_plot_data() -> dict:
     """Return profile and segment points for the Node navbar plot."""
@@ -65,10 +100,13 @@ def build_profile_plot_data() -> dict:
             rows.append(point)
 
     return {
-        "per_bound": PER_BOUND,
-        "opmargin_bound": OPMARGIN_BOUND,
+        "x_axis_options": X_AXIS_OPTIONS,
+        "y_axis_options": Y_AXIS_OPTIONS,
+        "selected_x_axis": DEFAULT_X_AXIS,
+        "selected_y_axis": DEFAULT_Y_AXIS,
         "category_colors": CATEGORY_COLORS,
         "categorizations": Categorization.available(),
+        "default_categorization": DEFAULT_CATEGORIZATION,
         "plot_style": PLOT_STYLE,
         "points": rows,
         "title": "Profiles",
@@ -106,10 +144,13 @@ def build_collection_plot_data(model_type: str) -> dict:
 
     label = "Components" if model_type == "Component" else "Value Chains"
     return {
-        "per_bound": PER_BOUND,
-        "opmargin_bound": OPMARGIN_BOUND,
+        "x_axis_options": X_AXIS_OPTIONS,
+        "y_axis_options": Y_AXIS_OPTIONS,
+        "selected_x_axis": DEFAULT_X_AXIS,
+        "selected_y_axis": DEFAULT_Y_AXIS,
         "category_colors": CATEGORY_COLORS,
         "categorizations": Categorization.available(),
+        "default_categorization": DEFAULT_CATEGORIZATION,
         "plot_style": PLOT_STYLE,
         "points": rows,
         "title": label,
@@ -120,32 +161,27 @@ def make_mp_point(label: str, code: str, financials: dict | None, page_path: Pat
     """Convert a model's saved financial assessment into a chart point."""
     financials = financials or {}
     assess_data = financials.get("assess_data") or {}
-    margin = (assess_data.get("opmargin(%)") or {}).get("ltm")
-    if margin is not None:
-        margin = margin / 100
-    per = (assess_data.get("PER") or {}).get("PER_ltm")
-    assess_result = financials.get("assess_result") or {}
-    saved_categorizations = assess_result.get("category")
-    if isinstance(saved_categorizations, dict):
-        categorizations = saved_categorizations
-    elif isinstance(saved_categorizations, str):
-        # Read the legacy scalar only as the old Low_PER result.
-        categorizations = {"Low_PER": saved_categorizations}
-    else:
-        categorizations = {}
-    category = categorizations.get("Low_PER")
+    values = {}
+    for axis, options in {**X_AXIS_OPTIONS, **Y_AXIS_OPTIONS}.items():
+        section, key = options["data_path"]
+        value = (assess_data.get(section) or {}).get(key)
+        try:
+            value = float(value)
+            if not math.isfinite(value):
+                value = None
+        except (TypeError, ValueError):
+            value = None
+        values[axis] = value
+    saved_categorizations = financials.get("category")
+    categorizations = saved_categorizations if isinstance(saved_categorizations, dict) else {}
 
-    try:
-        x, y = float(margin), float(per)
-    except (TypeError, ValueError):
+    if not any(value is not None for value in values.values()):
         return None
-    relative_page = page_path.with_suffix(".html").relative_to(DATA_DIR).as_posix()
+    relative_page = page_path.with_suffix(".html").relative_to(BASE_DATA_DIR).as_posix()
     return {
         "label": label,
-        "category": category,
         "categorizations": categorizations,
-        "opmargin_ltm": x,
-        "PER_ltm": y,
+        **values,
         "code": code,
         "page_url": "/" + quote(relative_page, safe="/"),
     }
@@ -248,28 +284,41 @@ def build_model_plot_data(model_type: str, model_key: str) -> dict:
         append_valuechain_members(chain_data)
 
     return {
-        "per_bound": PER_BOUND,
+        "x_axis_options": X_AXIS_OPTIONS,
+        "y_axis_options": Y_AXIS_OPTIONS,
+        "selected_x_axis": DEFAULT_X_AXIS,
+        "selected_y_axis": DEFAULT_Y_AXIS,
         "category_colors": CATEGORY_COLORS,
         "categorizations": Categorization.available(),
+        "default_categorization": DEFAULT_CATEGORIZATION,
         "points": points,
-        "title": f"Margin vs PER — {model_key}",
+        "title": model_key,
     }
 
 
-def draw_mp_plot(points: list[dict], title: str, categorization: str = "Low_PER"):
+def draw_mp_plot(
+    points: list[dict], title: str, categorization: str,
+    x_axis: str = DEFAULT_X_AXIS, y_axis: str = DEFAULT_Y_AXIS,
+):
     """Return a Plotly scatter figure. Legend clicks toggle each category."""
     import plotly.graph_objects as go
 
+    if x_axis not in X_AXIS_OPTIONS or y_axis not in Y_AXIS_OPTIONS:
+        raise ValueError("Unknown MP plot axis selection.")
+    x_label = X_AXIS_OPTIONS[x_axis]["label"]
+    y_label = Y_AXIS_OPTIONS[y_axis]["label"]
+    x_hover_suffix = X_AXIS_OPTIONS[x_axis].get("ticksuffix", "")
     traces = []
     for category, color in CATEGORY_COLORS.items():
         category_points = [
             point for point in points
             if (point.get("categorizations") or {}).get(categorization) == category
+            and point.get(x_axis) is not None and point.get(y_axis) is not None
         ]
         if category_points:
             traces.append(go.Scatter(
-                x=[point["opmargin_ltm"] for point in category_points],
-                y=[point["PER_ltm"] for point in category_points],
+                x=[point[x_axis] for point in category_points],
+                y=[point[y_axis] for point in category_points],
                 text=[point["label"] for point in category_points],
                 customdata=[[point["page_url"], point["code"]] for point in category_points],
                 mode="markers",
@@ -278,7 +327,8 @@ def draw_mp_plot(points: list[dict], title: str, categorization: str = "Low_PER"
                 marker={"color": color, "size": PLOT_STYLE["marker_size"], "opacity": 0.85},
                 hovertemplate=(
                     "%{text}<br>Code: %{customdata[1]}<br>"
-                    "Operating margin: %{x:.1%}<br>PER (LTM): %{y:.2f}"
+                    f"{x_label}: %{{x:.2f}}{x_hover_suffix}<br>"
+                    f"{y_label}: %{{y:.2f}}"
                     f"<extra>{category}</extra>"
                 ),
             ))
@@ -291,8 +341,8 @@ def draw_mp_plot(points: list[dict], title: str, categorization: str = "Low_PER"
                 if not label_points:
                     continue
                 traces.append(go.Scatter(
-                    x=[point["opmargin_ltm"] for point in label_points],
-                    y=[point["PER_ltm"] for point in label_points],
+                    x=[point[x_axis] for point in label_points],
+                    y=[point[y_axis] for point in label_points],
                     text=[point["label"] for point in label_points],
                     customdata=[[point["page_url"], point["code"]] for point in label_points],
                     mode="text",
@@ -317,19 +367,20 @@ def draw_mp_plot(points: list[dict], title: str, categorization: str = "Low_PER"
             font={"size": 16, "color": "#64748b"},
         )
     figure.update_layout(
-        title=f"{title} — {categorization}",
+        title=f"{y_label} vs {x_label} — {title} — {categorization}",
         template="plotly_white",
         autosize=True,
         margin={"t": 55, "r": 25, "b": 90, "l": 95},
         xaxis={
-            "title": {"text": "X: Operating margin (LTM)", "standoff": 14},
-            "tickformat": ".0%",
-            "range": [0, OPMARGIN_BOUND],
+            "title": {"text": f"X: {x_label}", "standoff": 14},
+            "tickformat": X_AXIS_OPTIONS[x_axis].get("tickformat", ".2f"),
+            "ticksuffix": X_AXIS_OPTIONS[x_axis].get("ticksuffix", ""),
+            "range": X_AXIS_OPTIONS[x_axis]["range"],
             "automargin": True,
         },
         yaxis={
-            "title": {"text": "Y: PER (LTM)", "standoff": 14},
-            "range": [0, PER_BOUND],
+            "title": {"text": f"Y: {y_label}", "standoff": 14},
+            "range": Y_AXIS_OPTIONS[y_axis]["range"],
             "automargin": True,
         },
         legend={"title": {"text": "Category"}, "itemclick": "toggle",
@@ -347,6 +398,11 @@ if __name__ == "__main__":
         print(json.dumps(build_collection_plot_data(sys.argv[2]), ensure_ascii=False))
     elif len(sys.argv) == 4 and sys.argv[1] == "--figure":
         plot_data = build_model_plot_data(sys.argv[2], sys.argv[3])
-        print(draw_mp_plot(plot_data["points"], plot_data["title"]).to_json())
+        print(draw_mp_plot(
+            plot_data["points"], plot_data["title"],
+            plot_data["default_categorization"]
+            if plot_data["default_categorization"] in plot_data["categorizations"]
+            else plot_data["categorizations"][0],
+        ).to_json())
     else:
         raise SystemExit("Usage: mp_plot.py --json | --collection-json Component|ValueChain | --figure Component|ValueChain KEY")

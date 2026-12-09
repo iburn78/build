@@ -34,9 +34,9 @@ FINANCIALS_UPDATE_PERIOD_HR = 0.5 # Hours
 
 # news
 NEWS_CUTOFF_MONTHS = 6 # Maximum age of Google News search results; not a freshness target.
-NEWS_REFRESH_THRES = 12 # business days (excl. weekends and KR holidays) - applied to components and valuechains
-NEWS_REFRESH_THRES_HIGH_MARCAP = 5 # business days - to profiles and segments
-NEWS_REFRESH_THRES_LOW_MARCAP = 12 
+NEWS_REFRESH_THRES = 20 # business days (excl. weekends and KR holidays) - applied to components and valuechains
+NEWS_REFRESH_THRES_HIGH_MARCAP = 7 # business days - to profiles and segments
+NEWS_REFRESH_THRES_LOW_MARCAP = 15 
 NEWS_REFRESH_THRES_MARCAP = 1e12 # KRW; financials marcap is scaled by meta.unit
 NEWS_WEB_SEARCH_RECENCY_DAYS = 21 # Calendar days; stale sources trigger web-search fallback.
 NUM_TO_CRAWL = 3 # number of articles to crawl for each keyword
@@ -158,11 +158,9 @@ CLASSIFICATION_PATH = max(REFS_DIR.glob("krics_[0-9]*"), default=None) / "summar
 # projects path
 PROJECTS_DIR = THIS_PROJECT.parent
 
-# project "financials"
-QP_PLOTS_DIR = PROJECTS_DIR / "financials/collect/plots"
-
 # project "data"
 BASE_DATA_DIR = PROJECTS_DIR / "data"
+QP_PLOTS_DIR = BASE_DATA_DIR / "market" / "plots"
 BUILD_DIR = BASE_DATA_DIR / "build"
 NEWS_DIR = BUILD_DIR / "news"
 PROFILE_NEWS_DIR = NEWS_DIR / "profiles"

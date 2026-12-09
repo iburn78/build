@@ -145,6 +145,7 @@ class Component(JsonModel):
                 "shape": {},
                 "assess_data": {},
                 "assess_result": {},
+                "category": {},
             }
             self._subitems_financials_processed = []
             self._pending_financials_analysis = None

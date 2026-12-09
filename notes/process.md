@@ -11,12 +11,12 @@ Last edited: 2026-11-29
 - `data/build/valuechains`: value-chain definitions and generated analysis files
 - `data/build/news`: crawled article files
 
-Python model JSON, charts, and HTML reports are written into these directories. The Node app in `data/node` serves the shared `data` directory on port 3000 and exposes profile and segment market PNGs from `financials/collect/plots` at `/plots/<code>.png`. Start it locally when viewing reports so the browser can load the images over HTTP; scheduled refreshes do not depend on the server.
+Python model JSON, charts, and HTML reports are written into these directories. The Node app in `data/node` serves the shared `data` directory on port 3000 and exposes profile and segment market PNGs copied into `data/market/plots` at `/plots/<code>.png`. Start it locally when viewing reports so the browser can load the images over HTTP; scheduled refreshes do not depend on the server.
 
 ## Scheduled refresh on Mac
 
 - `financials/scripts/crontab.mac` runs financial-record collection daily at 23:00, market database updates on weekdays during the configured market hours, and `dataset/update_all_models.py` daily at 02:00.
-- The financials collection wrapper activates its virtualenv and rsyncs `financials/collect/data/` into `data/market/` after successful collection.
+- The financials collection wrapper activates its virtualenv and rsyncs `financials/collect/data/` into `data/market/` and `financials/collect/plots/` into `data/market/plots/` after collection.
 - These scheduled jobs do not run Git pull or push. The `build` and `data` directories are local inputs/outputs on the Mac.
 
 ## Model relationships
@@ -73,7 +73,7 @@ Assessment metrics are computed only when at least five quarterly points are ava
 
 ## Node app and qualitative editing
 
-- `data/node/server.js` serves static files from `data`, lists report HTML files from `data/build`, and serves plot PNGs from the sibling `financials/collect/plots` directory. It is not required by the scheduled collection or model refresh jobs.
+- `data/node/server.js` serves static files from `data`, lists report HTML files from `data/build`, and serves plot PNGs from `data/market/plots`. It is not required by the scheduled collection or model refresh jobs.
 - Relationship endpoints read component and value-chain JSON using `key`, `listed_companies[].key`, `component_keys`, and `valuechain_keys`. The lookup UI uses the same fields.
 - Relationship JSON is reloaded for each request, so data-file updates do not require a Node restart.
 - Qualitative editing uses a password check to issue a short-lived, single-use token. The browser posts edited `info_section` values to Node; Node starts `build/tools/update_info.py`; Python validates and saves the section, then reruns `SectorAnalysis.process()` to refresh report artifacts.

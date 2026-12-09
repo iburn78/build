@@ -57,7 +57,7 @@ A result of `100` means the recent mean equals the baseline mean.
 
 #### Data source and shared rules
 
-- The financials collector downloads daily foreign retention rates (`ForeignHold`) from Naver and saves timestamped `prices_*.feather`, `volumes_*.feather`, and `fh_*.feather` snapshots. The latest FH snapshot is read from the shared data project's `market` directory.
+- The financials collector downloads daily foreign retention rates (`ForeignHold`) from Naver and saves timestamped `prices_*.feather`, `volumes_*.feather`, and `fh_*.feather` snapshots. The data project's `data.tools.load.load_foreign_holding_data()` reads the latest FH snapshot from `market` and caches it once per Python process; build assessment code applies the model-specific FH rules.
 - `foreign_holding(%)` is the latest available non-null FH value, rounded to one decimal place.
 - Correlations compare daily market capitalization (`marcap`) with FH using exact matching dates. Missing values and unmatched dates are dropped; there is no forward-fill or nearest-date matching.
 - Before correlation, observations after the latest available FH date are excluded. `corr(base_period)` and `corr(measure_period)` use the latest respective number of paired observations. Pearson correlation is rounded to two decimals; it is `null` if fewer than two pairs remain or either series has no variation.
@@ -121,8 +121,7 @@ These are assessment flags computed in `sector_analysis.py`. A categorization ma
 
 ### Valuation and categorizations
 
-`PER_level` is determined by `PER_ltm`:
-
+`PER_level(ltm)`:
 - `Low`: below 8.
 - `Mid`: from 8 up to, but not including, 13.5.
 - `High`: at least 13.5.
@@ -142,11 +141,9 @@ Other combinations are labeled `-`.
 
 ### Categorizations
 
-Each categorization is calculated by its own subclass in `analysis/categorization.py` from `assess_data`. Results are stored in `assess_result.category` in subclass definition order. New subclasses can use letter grades from A through Z. The base class validates returned grades and provides safe access to nested and numeric inputs; subclasses own their own thresholds and rules. Optional inputs beyond `assess_data` can be passed as keyword arguments.
+Each categorization is calculated by its own subclass in `analysis/categorization.py`. Results are stored in `financials.category`, after `financials.assess_result`, in subclass definition order. New subclasses can use letter grades from A through Z. Every subclass receives `shape`, `assess_data`, and `assess_result` mappings, even when empty; additional model context can be passed as keyword inputs. Use `get_value(root, *path)` to read a raw value from any input mapping. For example, `self.get_value("assess_data", "opincome", "growth(%)")` reads growth, while `self.get_value("shape", "financials", "marcap")` reads market capitalization. Values retain their stored type, so a subclass can use them according to their known type.
 
-`Low_PER` preserves the existing rule:
-
-| Grade | `basics` | `opincome_growth` | `PER_level` | `soundness` |
+| Grade | `basics` | `opincome_growth` | `PER_level(ltm)` | `soundness` |
 | --- | --- | --- | --- | --- |
 | `A` | True | True | Low | True |
 | `B` | True | True | Low | False |
@@ -154,24 +151,4 @@ Each categorization is calculated by its own subclass in `analysis/categorizatio
 | `C` | True | True | High or NA | Any |
 | `D` | Any | Any | Any | Any |
 
-`High_opic_growth` grades `assess_data.opincome.growth(%)` directly: A at 7 or above, B at 3 or above, C at 0 or above, and D below 0 or when unavailable.
-
-### 분류 (한국어)
-
-각 분류는 `analysis/categorization.py`의 `Categorization` 하위 클래스로 정의합니다. 하위 클래스는 `assess_data`를 받고, A부터 Z까지 한 글자 등급을 반환합니다. 기반 클래스는 등급을 검증하고 중첩 값과 숫자를 안전하게 읽는 공통 기능을 제공합니다. 각 하위 클래스가 자체 기준값과 판정 규칙을 소유하며, `assess_data` 외 입력은 선택적인 키워드 인자로 전달할 수 있습니다. 결과는 `assess_result.category`에 클래스 정의 순서대로 저장합니다.
-
-`Low_PER`는 기존 규칙을 유지합니다.
-
-평가 지표(`opincome_growth`, `PER_level`, `soundness`)의 기준은 `sector_analysis.py`에 별도로 둡니다. 분류 규칙에서 같은 숫자를 사용해도 해당 하위 클래스에 독립적으로 정의하며, 평가 코드가 하위 클래스의 상수를 가져오지 않습니다.
-
-| 등급 | 기초 조건 | 영업이익 성장 조건 | PER | 재무건전성 |
-| --- | --- | --- | --- | --- |
-| `A` | 참 | 참 | Low (< 8) | 참 |
-| `B` | 참 | 참 | Low (< 8) | 거짓 |
-| `B` | 참 | 참 | Mid (8 이상 13.5 미만) | 무관 |
-| `C` | 참 | 참 | High (13.5 이상) 또는 결측 | 무관 |
-| `D` | 무관 | 무관 | 무관 | 무관 |
-
-기초 조건은 최근 4개 분기 영업이익이 양수이고, 최신 분기가 비교 기준을 충족하며, 영업이익 기울기가 양수일 때 참입니다. 성장 조건은 분기 성장률이 5% 이상이거나 최근 4개 분기 및 LTM 영업이익률이 모두 15% 이상일 때 참입니다. 재무건전성은 유동비율이 150%를 초과하고 비영업손익 비율이 -25%를 초과할 때 참입니다.
-
-`High_opic_growth`는 `assess_data.opincome.growth(%)`만으로 등급을 정합니다. 7% 이상은 A, 3% 이상은 B, 0% 이상은 C, 0% 미만이거나 성장률이 없으면 D입니다.
+`High_opic_growth` grades `assess_data.opincome.growth(%)` directly: A at 20 or above, B at 10 or above, C at 0 or above, and D below 0 or when unavailable.
