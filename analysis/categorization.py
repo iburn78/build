@@ -105,12 +105,12 @@ class Categorization(ABC):
 class Low_PER_ltm(Categorization):
 
     def classify(self) -> str:
-        basics = self.get_value("assess_result", "basics")
-        opincome_growth = self.get_value("assess_result", "opincome_growth")
+        opincome_pgrowing = self.get_value("assess_result", "opincome_pgrowing")
+        opincome_strong = self.get_value("assess_result", "opincome_strong")
         soundness = self.get_value("assess_result", "soundness")
         per_level_ltm = self.get_value("assess_result", "PER_level(ltm)")
 
-        if not (basics and opincome_growth):
+        if not (opincome_pgrowing and opincome_strong):
             return "D"
 
         if per_level_ltm == "Low":
@@ -130,10 +130,10 @@ class High_opic_growth(Categorization):
     C_THRESHOLD = 0
 
     def classify(self) -> str:
-        basics = self.get_value("assess_result", "basics")
+        opincome_pgrowing = self.get_value("assess_result", "opincome_pgrowing")
         growth = self.get_value("assess_data", "opincome", "growth(%)")
 
-        if not basics or growth is None:
+        if not opincome_pgrowing or growth is None:
             return "D"
 
         if growth >= self.A_THRESHOLD:

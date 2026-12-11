@@ -208,8 +208,8 @@ def _render_rows(
     keys = list(dict_list[0])
     if path == "assess_result":
         preferred_order = [
-            "basics",
-            "opincome_growth",
+            "opincome_pgrowing",
+            "opincome_strong",
             "soundness",
             "PER_level(ltm)",
             "alpha_level",
@@ -258,7 +258,7 @@ def _render_rows(
                 chart=key not in no_chart_keys,
                 classification_level=classification_level,
                 group_divider=current_path in {
-                    "assess_result.basics",
+                    "assess_result.opincome_pgrowing",
                     "assess_result.alpha_level",
                     "assess_result.volatility_level",
                 },

@@ -31,11 +31,11 @@ from build.analysis.categorization import Categorization
 # aggregation: d, w, m, q (refer to the BLOCK_MAP)
 DEFAULT_AGGREGATION = 'd'
 DEFAULT_START_DATE = '2024-01-01'
-
-# ASSESS parameters
-OPINCOME_GROWTH_PERCENT = 5
 ALLOWED_FLUCTUATION_PERCENT = 10 
-OPMARGIN_THRESHOLD_PERCENT = 15
+
+# assess_result parameters
+OPINCOME_HIGH_GROWTH_PERCENT = 5
+OPMARGIN_HIGH_PERCENT = 15
 PER_LOW = 8
 PER_MED = 13.5
 VOLATILITY_THRESHOLD_PERCENT = 25
@@ -503,22 +503,20 @@ class SectorAnalysis:
 
         if is_aggregate:
             profile_metadata = load_profile_foreign_holding_metadata()
-            eligible_codes = [code for code in normalized_codes if code in fh_df.columns]
-            if not eligible_codes:
-                return missing
             known_weights = {}
-            for code in eligible_codes:
+            for code in normalized_codes:
+                if code not in fh_df.columns:
+                    continue
                 try:
                     weight = float((profile_metadata.get(code) or {}).get('marcap'))
                 except (TypeError, ValueError):
                     continue
                 if np.isfinite(weight) and weight > 0:
                     known_weights[code] = weight
-            fallback_weight = float(np.mean(list(known_weights.values()))) if known_weights else 1.0
-            weights = pd.Series(
-                {code: known_weights.get(code, fallback_weight) for code in eligible_codes},
-                dtype=float,
-            )
+            if not known_weights:
+                return missing
+            eligible_codes = list(known_weights)
+            weights = pd.Series(known_weights, dtype=float)
             holdings = fh_df[eligible_codes].apply(pd.to_numeric, errors='coerce')
             weighted_sum = holdings.mul(weights, axis='columns').sum(axis=1, min_count=1)
             available_weight = holdings.notna().mul(weights, axis='columns').sum(axis=1)
@@ -554,74 +552,6 @@ class SectorAnalysis:
     # =======================================================================================================================
     # Assessment  
     # =======================================================================================================================
-    '''
-    * unit: meta['unit'] 
-    * start_date: meta['start_date']
-    * Base_Period은 Measure_Period을 포함, Measure_Period은 Base_Period의 마지막 기간
-
-    [shape]
-        - financials: in meta['unit']
-            - marcap: last day close
-        - share: last quarter 기준, %
-            - opincome_qtr(%): 비중 계산 시 negative opincome 제외
-
-    [assess_data]
-        - opincome(시점, 상황에 따라 마지막 분기 data가 duplicated (ffill) 되었을 수 있음): 
-            - positive_ltm: 직전 4개 분기 모두 Positive인가
-            - higher(comp): 최근 분기가 전년동기, 직전분기의 100-ALLOWED_FLUCTUATION(%) 보다 높은가  
-            - slope: start_date 이후 quarterly opincome에 대한 회귀 기울기 (meta['unit'] per quarter)
-            - growth(%): slope / 같은 기간의 평균 quarterly opincome * 100 (percent per quarter) -> "분모 효과에 의해 MISSLEADING 할 수 있음"
-            - (개정)growth(%): slope / 마지막 qtr opic * 100 (percent per quarter) 
-
-        - volatility:
-            - Daily 절대 Marcap 수익률의 최근 Measure_Period 평균을 직전 baseline과 비교
-            - measure_to_base(%): 최근 평균 / 직전 baseline 평균 * 100 (100이면 동일)
-
-        - amount:
-            - 일별 거래대금 (unit: meta['unit'])
-            - measure_to_base(%): (최근 평균 / 직전 baseline 평균 -1) * 100 (100이면 동일)
-
-        - alpha_beta:
-            - alpha(%): 해당 구간의 일별 초과수익률 추정치, percent 단위
-            - beta: 해당 구간의 일별 수익률로 추정한 단위 없는 값
-            - indp_long, indp_short: 각 기간 동안 member 수익률을 그룹 합계와 비교한 alpha/beta
-
-            
-    [assess_result]
-        - basics: True
-            - positive_ltm (and) 
-            - higher(comp) (and)
-            - slope > 0
-        
-        - opincome_growth: True
-            - opincome.growth(%) >= 5% per quarter (or)
-            - 최근 4개 분기 이익률과 LTM 이익률 모두 >= 15%
-        
-        - PER: 
-            - PER_ltm default
-            - PER_ltm: 직전 4개 분기 OP Income의 합 대비, 해당시점의 Marcap
-            - PER_qx4: 최근 분기 data로 연간 추정 (x4)
-            - PER_fwd: (start_date 부터) opincome의 regression으로 extrapolate한 미래 4개 분기 데이터 추정 (직전분기 데이터는 미포함)
-            > Low (< 8), Mid (8~13.5), High (>= 13.5)
-
-        - volatility_movement/amount_movement: 
-            > volatility: measure_to_base(%) > VOLATILITY_THRESHOLD_PERCENT이면 Up
-            > volatility: measure_to_base(%) < - VOLATILITY_THRESHOLD_PERCENT이면 Dn
-            > amount: measure_to_base(%) > + AMOUNT_DAILY_THRESHOLD_PERCENT이면 Up
-            > amount: measure_to_base(%) < - AMOUNT_DAILY_THRESHOLD_PERCENT이면 Dn
-        
-        - alpha_level:
-            - alpha(%)가 +/- ALPHA_DAILY_THRESHOLD_PERCENT를 넘는지로 outperform/underperform 구분
-            - indp_long, indp_short: 각 기간 동안 individual item의 일별 Marcap 수익률을 Marcap 합계의 수익률에 대비하여 계산
-                * profile/segment level dedupe 수행하지 않은 단순 sum
-
-        - soundness: liquid_ratio(%) > 150 and non_opincome_ratio(%) > -25
-        - soundness: 유동비율 > 150%, 비영업손익 비율 > -25%일 때 참
-
-    [category]
-        - mapping from categorization class name to its A-Z grade
-          in subclass definition order
-    '''
 
     def _build_shape(self, fd_list):
         self.shape['financials'] = {}
@@ -681,8 +611,8 @@ class SectorAnalysis:
         opic_growth = opic_slope / opic.iloc[-1] * 100 if opic.iloc[-1] > 0 else np.nan  # wrt last qtr 
 
         res['opincome'] = {
-            'positive_ltm': c1, 
-            'higher(comp)': c2, 
+            'positive_l4q': c1, 
+            'higher(comp_qs)': c2, 
             'slope': round_sig(opic_slope, n=2), 
             'growth(%)': round_sig(opic_growth, n=2), 
         }
@@ -775,17 +705,17 @@ class SectorAnalysis:
 
     def _perform_assess(self):
         oh = self.assess_data['opincome']
-        basics = False
-        if oh['positive_ltm'] and oh['higher(comp)'] and oh['slope'] > 0:
-            basics = True
+        opincome_pgrowing = False
+        if oh['positive_l4q'] and oh['higher(comp_qs)'] and oh['slope'] > 0:
+            opincome_pgrowing = True
 
-        opincome_growth = False
-        if oh['growth(%)'] >= OPINCOME_GROWTH_PERCENT: 
-            opincome_growth = True
+        opincome_strong = False
+        if oh['growth(%)'] >= OPINCOME_HIGH_GROWTH_PERCENT: 
+            opincome_strong = True
 
         om = list(self.assess_data['opmargin(%)'].values())[-5:]
-        if len(om) == 5 and all(np.isfinite(x) and x >= OPMARGIN_THRESHOLD_PERCENT for x in om):
-            opincome_growth = True
+        if len(om) == 5 and all(np.isfinite(x) and x >= OPMARGIN_HIGH_PERCENT for x in om):
+            opincome_strong = True
 
         soundness = self.assess_data.get('soundness', {})
         liquid_ratio = soundness.get('liquid_ratio(%)')
@@ -836,8 +766,8 @@ class SectorAnalysis:
         elif amount == 'Dn' and volatility == 'Up': market_sentiment = 'speculation' # speculation present
 
         self.assess_result = {
-            'basics': basics,
-            'opincome_growth': opincome_growth,
+            'opincome_pgrowing': opincome_pgrowing,
+            'opincome_strong': opincome_strong,
             'soundness': soundness,
             'PER_level(ltm)': PER_level_ltm,
             'alpha_level': alpha_level,
