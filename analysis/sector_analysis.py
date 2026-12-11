@@ -451,8 +451,9 @@ class SectorAnalysis:
                     plot_data.append((name, normalized))
 
     def _calculate_individual_period_stats(self, fd_list):
-        """Calculate long and short alpha/beta against the sum of all lines."""
-        group_total = add_dfs([fd.ma_data["marcap"] for fd in fd_list], fill=True)
+        """Calculate member alpha/beta against the deduplicated group total."""
+        group_fds = FinancialsData.dedupe_fds(fd_list)
+        group_total = add_dfs([fd.ma_data["marcap"] for fd in group_fds], fill=True)
         return [
             {
                 "indp_long": calc_alpha_beta(

@@ -2,7 +2,7 @@
 
 - **meta.unit**: scale used
 - **meta.start_date**: starting date of financials data analysis
-- **BASE_PERIOD** includes **MEASURE_PERIOD** (**MEASURE_PERIOD** the most recent days)
+- **BASE_PERIOD** includes **MEASURE_PERIOD**; **MEASURE_PERIOD** is the most recent part
 - **indp_long** and **indp_short**: used in group plots (e.g., mv plots for profiles, and member plots in comps and vcs)
 - **ltm** vs **l4q** vs **qx4**: sum vs individually all vs last_q times 4
 
@@ -29,19 +29,19 @@ note:
 **volatility**:
 
 - Volatility: Absolute daily market-cap return.
-- Volatility: **measure_to_base(%) = (measure mean / base mean -1) × 100** (**0** means unchanged).
+- **measure_to_base(%) = (measure mean / base mean − 1) × 100** (**0** means unchanged).
 
 **amount**:
 
-- Amount: Daily trading amount (volue x price)
-- Trading amount: **measure_to_base(%) = (measure mean / base mean - 1) × 100** (**0** means unchanged).
+- Amount: Daily trading amount (**volume × price**).
+- **measure_to_base(%) = (measure mean / base mean − 1) × 100** (**0** means unchanged).
 
 **alpha_beta**:
 
 - KOSPI closing prices are used as the benchmark.
 - **alpha(%)**: Estimated daily excess return, in percentage points. (해당 구간의 일별 초과수익률 추정치, percent 단위)
 - **beta**: Sensitivity to the benchmark (해당 구간의 일별 수익률로 추정한 단위 없는 값)
-- **indp_long** and **indp_short**: Compare each member's market-cap returns with the group's summed market-cap returns (member 수익률을 그룹 합계와 비교한 alpha/beta; profile/segment level dedupe 수행하지 않은 단순 sum 사용)
+- **indp_long** and **indp_short**: Compare each member's daily market-cap returns with the group total; estimate alpha and beta.
 
 **foreign holding(fh)**:
 
@@ -75,11 +75,11 @@ note: (comp and vc) market cap and foreign holding may represent different sets 
 
 **PER_level**: criteria is defined as **PER_LOW**, **PER_MED**.
 
-**alpha**: underperform (outperform) if exceeding (below) **±ALPHA_DAILY_THRESHOLD_PERCENT**
+**alpha**: Outperform if above **+ALPHA_DAILY_THRESHOLD_PERCENT**; underperform if below **−ALPHA_DAILY_THRESHOLD_PERCENT**.
 
-**volatility**: Up (Dn) if exceeding (below) **VOLATILITY_THRESHOLD_PERCENT**
+**volatility**: Up if above **+VOLATILITY_THRESHOLD_PERCENT**; Dn if below **−VOLATILITY_THRESHOLD_PERCENT**.
 
-**amount**: Up (Dn) if exceeding (below) ** **±AMOUNT_DAILY_THRESHOLD_PERCENT**
+**amount**: Up if above **+AMOUNT_DAILY_THRESHOLD_PERCENT**; Dn if below **−AMOUNT_DAILY_THRESHOLD_PERCENT**.
 
 **market_sentiment**:
 
