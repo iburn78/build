@@ -64,7 +64,7 @@ def run_task(request):
     if action == "fh_plot":
         from build.analysis.fh_plot import make_fh_figure
 
-        figure = make_fh_figure(code=request.get("code"), component_key=request.get("component"))
+        figure = make_fh_figure(model_type=request["type"], model_key=request["key"])
         return json.loads(figure.to_json())
 
     if action == "search_help":

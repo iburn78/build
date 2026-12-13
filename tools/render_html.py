@@ -870,16 +870,18 @@ def _render_mv_plot(code: str | None, target_type: str):
 
 
 def _render_fh_plot(code: str | None, target_type: str, target_key: str):
-    """Render a foreign-holding plot button for a profile or component."""
+    """Render a foreign-holding plot button for supported market-data models."""
     if target_type in {"Profile", "Segment"} and code:
         return f'''
         <button class="fh-plot-link" type="button" aria-haspopup="dialog"
-            data-code="{escape(str(code), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
+            data-object-type="{escape(str(target_type), quote=True)}"
+            data-object-id="{escape(str(target_key if target_type == 'Segment' else code), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
         '''
-    if target_type == "Component":
+    if target_type in {"Component", "ValueChain"}:
         return f'''
         <button class="fh-plot-link" type="button" aria-haspopup="dialog"
-            data-component="{escape(str(target_key), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
+            data-object-type="{escape(str(target_type), quote=True)}"
+            data-object-id="{escape(str(target_key), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
         '''
     return ""
 

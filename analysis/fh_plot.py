@@ -1,6 +1,7 @@
-"""Build foreign holding plots for profiles and component members."""
-import argparse
+"""Plot saved foreign-holding and market series from model JSON data."""
 import json
+import re
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -8,195 +9,144 @@ import plotly.graph_objects as go
 from plotly.colors import qualitative
 from plotly.subplots import make_subplots
 
-from build.analysis.foreign_hold import fetch_code_fh
-from build.analysis.mv_plot import prices
 from build.models.settings import BASE_PERIOD, MEASURE_PERIOD
+from build.tools.analysis_tools import DEFAULT_KRW_UNIT, KRW_UNIT_KR
 
-PROFILES_DIR = Path(__file__).resolve().parents[2] / "data" / "build" / "profiles"
-COMPONENTS_DIR = Path(__file__).resolve().parents[2] / "data" / "build" / "components"
+DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "build"
+MODEL_DIRS = {
+    "Profile": DATA_DIR / "profiles",
+    "Segment": DATA_DIR / "profiles",
+    "Component": DATA_DIR / "components",
+    "ValueChain": DATA_DIR / "valuechains",
+}
 
 
-def _get_profile_code(key: str) -> tuple[str, str]:
-    for path in PROFILES_DIR.glob("*.json"):
+@lru_cache(maxsize=8)
+def _model_index(model_type: str, directory_mtime_ns: int) -> dict[str, dict]:
+    """Read each model directory once per plot request/update of that directory."""
+    directory = MODEL_DIRS[model_type]
+    index = {}
+    for path in directory.glob("*.json"):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            model = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if str(data.get("key", "")) == key or str(data.get("code", "")) == key:
-            return str(data.get("code") or data.get("profile_code")), str(data.get("name") or data.get("profile_name") or key)
-    if key.isdigit() and len(key) == 6:
-        return key, key
-    raise ValueError(f"Profile not found: {key}")
-
-
-def _fetch_fh_data(code: str, period: int = BASE_PERIOD) -> pd.DataFrame:
-    start = prices.index[-period]
-    end = prices.index[-1]
-    return fetch_code_fh(code, start=start, end=end)
-
-
-def _members(component_key: str) -> list[tuple[str, str]]:
-    component_data = None
-    for component_path in COMPONENTS_DIR.glob("*.json"):
-        try:
-            candidate = json.loads(component_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        is_segment = bool(model.get("segment_name"))
+        if model_type == "Segment" and not is_segment:
             continue
-        if candidate.get("key") == component_key:
-            component_data = candidate
-            break
-    if component_data is None:
-        raise ValueError(f"Component not found: {component_key}")
-    members = []
-    for listed in component_data.get("listed_companies", []):
+        if model_type == "Profile" and is_segment:
+            continue
+        key = str(model.get("key", ""))
+        if key:
+            index[key] = model
+        if model_type == "Profile" and model.get("code"):
+            index[str(model["code"])] = model
+    return index
+
+
+def _read_model(model_type: str, key: str) -> dict:
+    directory = MODEL_DIRS[model_type]
+    index = _model_index(model_type, directory.stat().st_mtime_ns)
+    if key in index:
+        return index[key]
+    raise ValueError(f"{model_type} not found: {key}")
+
+
+def _series(data: dict, name: str) -> pd.Series:
+    values = (data.get(name) or {})
+    return pd.Series(values, dtype="float64", name=name).rename_axis("Date").sort_index()
+
+
+def _read_members(model_type: str, model: dict) -> list[tuple[str, dict]]:
+    if model_type == "Component":
+        result = []
+        for item in model.get("listed_companies", []):
+            key = str(item.get("key", ""))
+            member_type = "Segment" if re.search(r"\([A-Za-z]\)$", key) else "Profile"
+            try:
+                result.append((key, _read_model(member_type, key)))
+            except ValueError:
+                continue
+        return result
+    result = []
+    for key in model.get("component_keys", []):
         try:
-            code, label = _get_profile_code(str(listed.get("key", "")))
+            result.append((key, _read_model("Component", key)))
         except ValueError:
             continue
-        members.append((code, label))
-    return members
+    for key in model.get("valuechain_keys", []):
+        try:
+            result.append((key, _read_model("ValueChain", key)))
+        except ValueError:
+            continue
+    return result
 
 
-def make_fh_figure(code: str | None = None, component_key: str | None = None):
-    """Plot foreign holding, plus close price and volume for individual profiles."""
-    if (code is None) == (component_key is None):
-        raise ValueError("Provide exactly one of code or component_key.")
-    members = [_get_profile_code(code)] if code is not None else _members(component_key)
-    title = f"Foreign holdings - {members[0][1]}" if code else f"Foreign holding — {component_key}"
-    periods = (BASE_PERIOD, MEASURE_PERIOD)
-    data_by_code = {
-        member_code: _fetch_fh_data(member_code, BASE_PERIOD)
-        for member_code, _label in members
-    }
-    individual_profile = code is not None
-    if individual_profile:
-        subplot_titles = [f"{BASE_PERIOD} days", "Close price and volume"]
-        specs = [[{}], [{"secondary_y": True}]]
-        row_heights = [0.55, 0.45]
-        periods_to_plot = ((1, BASE_PERIOD),)
-    else:
-        subplot_titles = [f"{periods[0]} days", f"{periods[1]} days"]
-        specs = [[{}], [{}]]
-        row_heights = [0.58, 0.42]
-        periods_to_plot = tuple(enumerate(periods, start=1))
+def _add_summary_rows(figure, row_start: int, data: dict) -> None:
+    fh = _series(data, "fh").dropna()
+    marcap = _series(data, "marcap").dropna()
+    amount = _series(data, "amount").dropna()
+    if not fh.empty:
+        figure.add_trace(go.Scatter(x=fh.index, y=fh.values, mode="lines+markers", name="Foreign holding"), row=row_start, col=1)
+    figure.update_yaxes(title_text="Foreign holding (%)", ticksuffix="%", row=row_start, col=1)
+    if not marcap.empty:
+        figure.add_trace(go.Scatter(x=marcap.index, y=marcap.values, mode="lines", name="Marcap"), row=row_start + 1, col=1, secondary_y=False)
+    if not amount.empty:
+        figure.add_trace(go.Bar(x=amount.index, y=amount.values, name="Amount", marker={"color": "rgba(128,128,128,0.35)"}), row=row_start + 1, col=1, secondary_y=True)
+    unit = float(data.get("unit") or DEFAULT_KRW_UNIT)
+    unit_label = KRW_UNIT_KR.get(unit, f"{unit:g}")
+    figure.update_yaxes(title_text=f"Marcap ({unit_label} KRW)", row=row_start + 1, col=1, secondary_y=False)
+    figure.update_yaxes(title_text=f"Amount ({unit_label} KRW)", row=row_start + 1, col=1, secondary_y=True)
+
+
+def _add_member_rows(figure, members: list[tuple[str, dict]], row_start: int) -> None:
+    colors = qualitative.Plotly
+    for row, period in ((row_start, BASE_PERIOD), (row_start + 1, MEASURE_PERIOD)):
+        for index, (label, model) in enumerate(members):
+            series = _series(model.get("data") or {}, "fh").dropna().tail(period)
+            if series.empty or series.iloc[0] == 0:
+                continue
+            normalized = series / series.iloc[0] * 100
+            color = colors[index % len(colors)]
+            figure.add_trace(go.Scatter(
+                x=series.index, y=normalized.values, mode="lines+markers", name=label,
+                showlegend=(row == row_start), line={"color": color}, marker={"size": 3, "color": color},
+            ), row=row, col=1)
+        figure.update_yaxes(title_text="Normalized foreign holding (first = 100)", row=row, col=1)
+
+
+def make_fh_figure(model_type: str, model_key: str):
+    if model_type not in MODEL_DIRS:
+        raise ValueError(f"Unsupported model type: {model_type}")
+    model = _read_model(model_type, model_key)
+    data = model.get("data") or {}
+    if not data.get("fh"):
+        raise ValueError(f"No saved foreign-holding data for {model_type} {model_key}.")
+
+    is_group = model_type in {"Component", "ValueChain"}
+    row_count = 4 if is_group else 2
+    titles = [f"Foreign holding — {model_key}", "Marcap and amount"]
+    if is_group:
+        titles += [f"Members — base period ({BASE_PERIOD} days)", f"Members — measure period ({MEASURE_PERIOD} days)"]
     figure = make_subplots(
-        rows=len(subplot_titles),
-        cols=1,
-        subplot_titles=tuple(subplot_titles),
-        specs=specs,
-        shared_xaxes=individual_profile,
-        row_heights=row_heights,
-        vertical_spacing=0.08,
+        rows=row_count, cols=1, subplot_titles=titles,
+        specs=[[{}], [{"secondary_y": True}]] + ([[{}], [{}]] if is_group else []),
+        row_heights=([0.28, 0.26, 0.23, 0.23] if is_group else [0.55, 0.45]),
+        vertical_spacing=0.06,
     )
-
-    component_colors = qualitative.Plotly
-    member_colors = {
-        member_code: component_colors[index % len(component_colors)]
-        for index, (member_code, _label) in enumerate(members)
-    }
-    for row, period in periods_to_plot:
-        for member_code, label in members:
-            data = data_by_code[member_code]
-            if data.empty or "ForeignHold" not in data:
-                continue
-            series = pd.to_numeric(data["ForeignHold"], errors="coerce").dropna().sort_index().tail(period)
-            if series.empty:
-                continue
-            plotted_values = series.values
-            if not individual_profile:
-                start_value = series.iloc[0]
-                if pd.isna(start_value) or start_value == 0:
-                    continue
-                plotted_values = series / start_value * 100
-            color = member_colors[member_code] if not individual_profile else None
-            figure.add_trace(
-                go.Scatter(
-                    x=series.index,
-                    y=plotted_values,
-                    mode="lines+markers",
-                    name=label,
-                    showlegend=True,
-                    legend="legend",
-                    line={"color": color} if color else None,
-                    marker={"size": 3, "color": color} if color else {"size": 3},
-                ),
-                row=row,
-                col=1,
-            )
-        figure.update_yaxes(
-            title_text="Foreign holding (%)" if individual_profile else "Normalized foreign holding (first = 100)",
-            ticksuffix="%" if individual_profile else "",
-            row=row,
-            col=1,
-        )
-
-    correlation_labels = []
-    if individual_profile:
-        data = data_by_code[code].sort_index().tail(BASE_PERIOD)
-        measure_date = data.index[-MEASURE_PERIOD] if len(data) >= MEASURE_PERIOD else None
-        close = pd.to_numeric(data.get("Close", pd.Series(dtype=float)), errors="coerce").dropna()
-        volume = pd.to_numeric(data.get("Volume", pd.Series(dtype=float)), errors="coerce").dropna()
-        foreign_hold = pd.to_numeric(data.get("ForeignHold", pd.Series(dtype=float)), errors="coerce").dropna()
-        for duration_name, period in (("Base", BASE_PERIOD), ("Measure", MEASURE_PERIOD)):
-            paired = pd.concat(
-                [foreign_hold.tail(period).rename("ForeignHold"), close.tail(period).rename("Close")],
-                axis=1,
-            ).dropna()
-            correlation = paired["ForeignHold"].corr(paired["Close"]) if len(paired) >= 2 else float("nan")
-            correlation_value = f"{correlation:.2f}" if pd.notna(correlation) else "N/A"
-            correlation_labels.append(f"{duration_name} ({period} days): <b>{correlation_value}</b>")
-        if not close.empty:
-            figure.add_trace(
-                go.Scatter(x=close.index, y=close.values, mode="lines", name="Close price",
-                           line={"color": "#1f77b4"}),
-                row=2, col=1, secondary_y=False,
-            )
-        if not volume.empty:
-            figure.add_trace(
-                go.Bar(x=volume.index, y=volume.values, name="Volume",
-                       marker={"color": "rgba(128,128,128,0.35)"}),
-                row=2, col=1, secondary_y=True,
-            )
-        figure.update_yaxes(title_text="Close price (KRW)", row=2, col=1, secondary_y=False)
-        figure.update_yaxes(title_text="Volume (shares)", row=2, col=1, secondary_y=True)
-        if measure_date is not None:
-            figure.add_vline(
-                x=measure_date,
-                line_color="red",
-                line_dash="dot",
-                line_width=1,
-                annotation_text="(m)",
-                annotation_position="top",
-                row=1,
-                col=1,
-            )
-            figure.add_vline(
-                x=measure_date,
-                line_color="red",
-                line_dash="dot",
-                line_width=1,
-                row=2,
-                col=1,
-            )
-    figure.update_xaxes(title_text="Date", row=len(subplot_titles), col=1)
-    if correlation_labels:
-        title = (
-            f"{title}<br><br><span style='font-size:0.75em'>"
-            f"CORR (FH vs close) - {' / '.join(correlation_labels)}</span>"
-        )
-    figure.update_layout(title=title, autosize=True, template="plotly_white", hovermode="x unified",
-                         showlegend=not individual_profile,
-                         legend={"title": {"text": "Series" if individual_profile else "Companies"},
-                                 "x": 1.02, "y": 0.98, "xanchor": "left", "yanchor": "top"},
-                         margin={"l": 70, "r": 30 if individual_profile else 260,
-                                 "t": 145 if individual_profile else 90, "b": 45})
+    _add_summary_rows(figure, 1, data)
+    fh = _series(data, "fh").dropna()
+    if len(fh) > MEASURE_PERIOD:
+        measure_date = fh.index[-MEASURE_PERIOD]
+        for row in (1, 2):
+            figure.add_vline(x=measure_date, line_color="red", line_dash="dot", line_width=1, row=row, col=1)
+    if is_group:
+        _add_member_rows(figure, _read_members(model_type, model), 3)
+    figure.update_xaxes(title_text="Date", row=row_count, col=1)
+    figure.update_layout(
+        title=f"Foreign holding — {model_key}", autosize=True, template="plotly_white",
+        hovermode="x unified", showlegend=True,
+        legend={"title": {"text": "Members"}, "x": 1.02, "y": 0.98, "xanchor": "left", "yanchor": "top"},
+        margin={"l": 85, "r": 220, "t": 90, "b": 45},
+    )
     return figure
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--code", help="Profile company code")
-    group.add_argument("--component", help="Component key")
-    args = parser.parse_args()
-    print(make_fh_figure(code=args.code, component_key=args.component).to_json())

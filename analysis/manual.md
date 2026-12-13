@@ -46,9 +46,12 @@ note:
 **foreign holding(fh)**:
 
 - Correlations compare daily **marcap** with foreign holding using exact matching dates
-- segments use profiles data
+- Segments use profiles data
 - Component: Market-cap-weighted average of available member profiles
-- ValueChain: Market-cap-weighted average of unique profile codes in its component/value-chain tree
+- ValueChain: Market-cap-weighted average of its saved Component/ValueChain member series
+- Each model JSON has a raw **data** section (not shown in HTML) with daily **fh**, **marcap**, and **amount** series for **BASE_PERIOD** plus a 20% day buffer; **data.updated** records the source FH snapshot timestamp
+- Profile/Segment save their own FH, closing-price × outstanding-shares marcap, and closing-price × volume amount. Component and ValueChain series aggregate saved child data; FH is weighted by daily marcap and marcap/amount are summed.
+- FH plots use saved JSON data: Profile/Segment show FH plus marcap and amount; Component/ValueChain also show each direct member's normalized FH over base and measure periods.
 
 note: (comp and vc) market cap and foreign holding may represent different sets of securities. Market cap comes from financial members and may be incomplete for segments, while foreign holding is derived separately from profile-level data
 

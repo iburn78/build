@@ -540,6 +540,8 @@ class JsonModel(BaseModel, ABC):
     # news: NewsModel
 
     financials: dict | None = None
+    # Raw daily market series used by FH plots; intentionally excluded from HTML.
+    data: dict = Field(default_factory=dict)
     # PrivateAttr is not included in the json file, not validated when loading
     _sub_items: dict = PrivateAttr(default_factory=dict)
     _subitems_financials_processed: list = PrivateAttr(default_factory=list)
@@ -1126,6 +1128,15 @@ class JsonModel(BaseModel, ABC):
             item = cls._create_new_item(key, None, **kwargs)
             changed = True
             created = True
+
+        # Children are populated by _update/_create_new_item, allowing aggregate
+        # models to consume their saved series without rereading raw snapshots.
+        try:
+            from build.analysis.model_data import update_model_data
+
+            changed = update_model_data(item) or changed
+        except Exception as error:
+            print(f"Could not update market data for {type(item).__name__} {item.key}: {error}")
 
         saved_classification = (item.financials or {}).get("meta", {}).get("classification")
         if item._classification_is_complete(saved_classification):
