@@ -143,3 +143,23 @@ class High_opic_growth(Categorization):
         if growth >= self.C_THRESHOLD:
             return "C"
         return "D"
+
+
+class High_FH(Categorization):
+    A_THRESHOLD = 40
+    B_THRESHOLD = 20
+    C_THRESHOLD = 10
+
+    def classify(self) -> str:
+        fh = self.get_value("assess_data", "foreign_holding", "foreign_holding(%)")
+
+        if not fh:
+            return "D"
+
+        if fh >= self.A_THRESHOLD:
+            return "A"
+        if fh >= self.B_THRESHOLD:
+            return "B"
+        if fh >= self.C_THRESHOLD:
+            return "C"
+        return "D"

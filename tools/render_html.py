@@ -989,13 +989,13 @@ def render_html(target_class,
     roma_markup = _render_roma_plot(roma_codes, target_key)
     mv_markup = _render_mv_plot(mv_plot_code, target_class)
     fh_markup = _render_fh_plot(mv_plot_code, target_class, target_key)
-    mp_markup = ""
+    cat_markup = ""
     if target_class in {"Component", "ValueChain"}:
-        mp_markup = f'''
-        <button class="mp-plot-link" type="button" aria-haspopup="dialog"
+        cat_markup = f'''
+        <button class="cat-plot-link" type="button" aria-haspopup="dialog"
             data-object-type="{escape(str(target_class), quote=True)}"
             data-object-id="{escape(str(target_key), quote=True)}"
-            title="Margin vs PER plot (n)">MP plot (n)</button>
+            title="Category plot (n)">Cat plot (n)</button>
         '''
     news_section = _render_llm_research(
         llm_research,
@@ -1003,7 +1003,7 @@ def render_html(target_class,
         show_delete=show_research_delete,
         updated=llm_research_updated,
         target_type=target_class,
-        extra_action=roma_markup + mp_markup + mv_markup + fh_markup,
+        extra_action=roma_markup + cat_markup + mv_markup + fh_markup,
     ) + _render_news(news_dir, target_class, target_key)
 
     html = template_html.read_text(encoding="utf-8")

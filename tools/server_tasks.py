@@ -13,20 +13,20 @@ def run_task(request):
 
         return str(Path(plotly.__file__).parent / "package_data" / "plotly.min.js")
 
-    if action == "profile_plot":
-        from build.analysis.mp_plot import build_profile_plot_data
+    if action == "profile_cat_plot":
+        from build.analysis.cat_plot import build_profile_cat_plot_data
 
-        return build_profile_plot_data()
+        return build_profile_cat_plot_data()
 
-    if action == "collection_plot":
-        from build.analysis.mp_plot import build_collection_plot_data
+    if action == "collection_cat_plot":
+        from build.analysis.cat_plot import build_collection_cat_plot_data
 
-        return build_collection_plot_data(request["type"])
+        return build_collection_cat_plot_data(request["type"])
 
-    if action == "mp_plot":
-        from build.analysis.mp_plot import build_model_plot_data, draw_mp_plot
+    if action == "cat_plot":
+        from build.analysis.cat_plot import build_model_cat_plot_data, draw_cat_plot
 
-        data = build_model_plot_data(request["type"], request["key"])
+        data = build_model_cat_plot_data(request["type"], request["key"])
         if not data["categorizations"]:
             raise ValueError("No categorizations are available.")
         default_categorization = data.get("default_categorization")
@@ -38,7 +38,7 @@ def run_task(request):
         x_axis = request.get("x_axis") or data["selected_x_axis"]
         y_axis = request.get("y_axis") or data["selected_y_axis"]
         if x_axis not in data["x_axis_options"] or y_axis not in data["y_axis_options"]:
-            raise ValueError("Unknown MP plot axis selection.")
+            raise ValueError("Unknown Cat plot axis selection.")
         return {
             "categorizations": data["categorizations"],
             "selected_categorization": categorization,
@@ -47,7 +47,7 @@ def run_task(request):
             "selected_x_axis": x_axis,
             "selected_y_axis": y_axis,
             "figure": json.loads(
-                draw_mp_plot(data["points"], data["title"], categorization, x_axis, y_axis).to_json()
+                draw_cat_plot(data["points"], data["title"], categorization, x_axis, y_axis).to_json()
             ),
         }
 
