@@ -654,14 +654,20 @@ class SectorAnalysis:
         fwd_annual_opincome = sum([opic_slope*i + opic.iloc[-1] for i in [1, 2, 3, 4]]) # this excludes the current quarter by choice
         PER_fwd = _per_ratio(self.ma_data['marcap'].iloc[-1], fwd_annual_opincome)
 
-        res['PER'] = {
+        fs = self.last_qtr_fs if self.last_qtr_fs is not None else pd.Series(dtype=float)
+        pbr = _per_ratio(
+            self.ma_data['marcap'].iloc[-1],
+            fs.get('assets', np.nan),
+        )
+
+        res['multiples'] = {
             'PER_ltm': round_sig(PER_ltm), 
             'PER_qx4': round_sig(PER_qx4),
             'PER_fwd': round_sig(PER_fwd),
+            'PBR': round_sig(pbr) if pd.notna(pbr) and np.isfinite(pbr) else None,
         }
 
         # Soundness is grouped beside PER in the assessment output.
-        fs = self.last_qtr_fs if self.last_qtr_fs is not None else pd.Series(dtype=float)
         liquid_assets = fs.get('liquid_assets', np.nan)
         liquid_debts = fs.get('liquid_debts', np.nan)
         profit_before_tax = fs.get('profit_before_tax', np.nan)
@@ -732,7 +738,7 @@ class SectorAnalysis:
         )
 
         # PER_level(ltm)
-        per = self.assess_data['PER']
+        per = self.assess_data['multiples']
         if per['PER_ltm'] < PER_LOW: PER_level_ltm = 'Low'
         elif per['PER_ltm'] < PER_MED: PER_level_ltm = 'Mid'
         elif per['PER_ltm'] >= PER_MED: PER_level_ltm = 'High'

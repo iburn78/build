@@ -22,9 +22,10 @@ note:
 - **slope**: Linear-regression slope of quarterly operating income since **meta.start_date**, in **meta.unit** per quarter
 - **growth(%)**: Slope divided by the latest quarterly operating income; percent per quarter
 
-**PER**:
+**multiples**:
 
-- **fwd**: (PER) based on projected operating income for the next four quarters using the quarterly regression slope (the latest quarter is excluded from the projection) [(start_date 부터) opincome의 regression으로 extrapolate한 미래 4개 분기 데이터 추정 (직전분기 데이터는 미포함)]
+- **PER_ltm**, **PER_qx4**, **PER_fwd**: Market cap divided by LTM, latest-quarter-times-four, and projected next-four-quarter operating income, respectively.
+- **PBR**: Market cap divided by latest-quarter assets; `null` when assets or market cap are unavailable or invalid.
 
 **volatility**:
 
