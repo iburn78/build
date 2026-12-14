@@ -9,15 +9,14 @@ import plotly.graph_objects as go
 from plotly.colors import qualitative
 from plotly.subplots import make_subplots
 
-from build.models.settings import BASE_PERIOD, MEASURE_PERIOD
+from build.models.settings import BASE_PERIOD, MEASURE_PERIOD, PROFILES_DIR, COMPONENTS_DIR, VALUECHAINS_DIR
 from build.tools.analysis_tools import DEFAULT_KRW_UNIT, KRW_UNIT_KR
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "build"
 MODEL_DIRS = {
-    "Profile": DATA_DIR / "profiles",
-    "Segment": DATA_DIR / "profiles",
-    "Component": DATA_DIR / "components",
-    "ValueChain": DATA_DIR / "valuechains",
+    "Profile": PROFILES_DIR,
+    "Segment": PROFILES_DIR,
+    "Component": COMPONENTS_DIR,
+    "ValueChain": VALUECHAINS_DIR,
 }
 
 
@@ -54,7 +53,26 @@ def _read_model(model_type: str, key: str) -> dict:
 
 def _series(data: dict, name: str) -> pd.Series:
     values = (data.get(name) or {})
-    return pd.Series(values, dtype="float64", name=name).rename_axis("Date").sort_index()
+    series = pd.Series(values, dtype="float64", name=name).rename_axis("Date").sort_index()
+    series.index = pd.to_datetime(series.index, errors="coerce")
+    return series.loc[~series.index.isna()]
+
+
+def _fh_summary(data: dict) -> tuple[str, str, str]:
+    """Return latest FH and saved-series correlations for the title."""
+    fh = _series(data, "fh").dropna()
+    marcap = _series(data, "marcap").dropna()
+    latest = f"{fh.iloc[-1]:.1f}%" if not fh.empty else "n/a"
+    aligned = pd.concat([marcap.rename("marcap"), fh.rename("fh")], axis=1).dropna()
+
+    def correlation(period: int) -> str:
+        sample = aligned.tail(period)
+        if len(sample) < 2 or sample["marcap"].std() == 0 or sample["fh"].std() == 0:
+            return "n/a"
+        value = sample["marcap"].corr(sample["fh"])
+        return f"{value:.2f}" if pd.notna(value) else "n/a"
+
+    return latest, correlation(BASE_PERIOD), correlation(MEASURE_PERIOD)
 
 
 def _read_members(model_type: str, model: dict) -> list[tuple[str, dict]]:
@@ -125,7 +143,7 @@ def make_fh_figure(model_type: str, model_key: str):
 
     is_group = model_type in {"Component", "ValueChain"}
     row_count = 4 if is_group else 2
-    titles = [f"Foreign holding — {model_key}", "Marcap and amount"]
+    titles = [f"Foreign holding — {model_key}", "Marcap and Amount"]
     if is_group:
         titles += [f"Members — base period ({BASE_PERIOD} days)", f"Members — measure period ({MEASURE_PERIOD} days)"]
     figure = make_subplots(
@@ -143,10 +161,24 @@ def make_fh_figure(model_type: str, model_key: str):
     if is_group:
         _add_member_rows(figure, _read_members(model_type, model), 3)
     figure.update_xaxes(title_text="Date", row=row_count, col=1)
+    base_dates = fh.index[-BASE_PERIOD:]
+    if base_dates.empty:
+        raise ValueError(f"No dated foreign-holding data for {model_type} {model_key}.")
+    base_range = [base_dates[0], base_dates[-1]]
+    for row in range(1, 4 if is_group else 3):
+        figure.update_xaxes(type="date", range=base_range, matches="x", row=row, col=1)
+    if is_group:
+        measure_dates = fh.index[-MEASURE_PERIOD:]
+        measure_range = [measure_dates[0], measure_dates[-1]]
+        figure.update_xaxes(type="date", range=measure_range, row=4, col=1)
+    latest, corr_base, corr_measure = _fh_summary(data)
     figure.update_layout(
-        title=f"Foreign holding — {model_key}", autosize=True, template="plotly_white",
+        title=(f"Foreign holding — {model_key}"
+               f": <b>{latest}</b>, Corr base: <b>{corr_base}</b>, "
+               f"measure: <b>{corr_measure}</b>"),
+        autosize=True, template="plotly_white",
         hovermode="x unified", showlegend=True,
         legend={"title": {"text": "Members"}, "x": 1.02, "y": 0.98, "xanchor": "left", "yanchor": "top"},
-        margin={"l": 85, "r": 220, "t": 90, "b": 45},
+        margin={"l": 85, "r": 220, "t": 115, "b": 45},
     )
     return figure

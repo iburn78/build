@@ -1132,7 +1132,7 @@ class JsonModel(BaseModel, ABC):
         # Children are populated by _update/_create_new_item, allowing aggregate
         # models to consume their saved series without rereading raw snapshots.
         try:
-            from build.analysis.model_data import update_model_data
+            from build.models.model_data import update_model_data
 
             changed = update_model_data(item) or changed
         except Exception as error:

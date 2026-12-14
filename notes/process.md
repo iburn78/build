@@ -52,9 +52,10 @@ The common `JsonModel.get_item(key, **kwargs)` lifecycle is:
 
 1. Find a JSON file by key prefix in the model's directory.
 2. Load a valid file and call `_update(**kwargs)` to apply requested changes and refresh eligible data.
-3. Save the JSON when `_update` reports a change.
-4. If an existing file fails validation, try to recover its `info_section` only when that section has `reviewed: true`, then create a replacement using the supplied arguments. The current recovery path does not preserve the old `financials` object.
-5. If no file exists, create and save a new model.
+3. Refresh the model's saved raw FH, market-cap, and amount series from the latest market snapshot when the snapshot or membership changed (`models/model_data.py`). This runs after `_update()` so aggregate members are available, and is skipped when the saved snapshot and members are current.
+4. Save the JSON when `_update` or the market-data refresh reports a change.
+5. If an existing file fails validation, try to recover its `info_section` only when that section has `reviewed: true`, then create a replacement using the supplied arguments. The current recovery path does not preserve the old `financials` object.
+6. If no file exists, create and save a new model.
 
 Loading a value chain populates its component sub-items. Loading a component resolves its listed-company profiles and segments. Reviewed profiles create and align only the segments enabled by their A-E `create_segments` controls; controls below the revenue-share threshold are cleared, and obsolete profile-prefixed files are removed.
 

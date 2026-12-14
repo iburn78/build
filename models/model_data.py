@@ -9,15 +9,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from build.models.settings import BASE_PERIOD
+from build.models.settings import BASE_PERIOD, DATA_MARKET_DIR
 from build.tools.analysis_tools import DEFAULT_KRW_UNIT
 
-MARKET_DIR = Path(__file__).resolve().parents[2] / "data" / "market"
-DATA_DAYS = BASE_PERIOD + int(np.ceil(BASE_PERIOD * 0.20))
+BUFFER_ = 0.2
+DATA_DAYS = BASE_PERIOD + int(np.ceil(BASE_PERIOD * BUFFER_))
 
 
 def _snapshot_files() -> tuple[str | None, Path | None, Path | None, Path | None]:
-    return _snapshot_files_for_directory_mtime(MARKET_DIR.stat().st_mtime_ns)
+    return _snapshot_files_for_directory_mtime(DATA_MARKET_DIR.stat().st_mtime_ns)
 
 
 @lru_cache(maxsize=4)
@@ -27,7 +27,7 @@ def _snapshot_files_for_directory_mtime(
     """Pick the newest FH snapshot and matching-or-older price/volume snapshots."""
     def dated_files(prefix: str) -> dict[str, Path]:
         found = {}
-        for path in MARKET_DIR.glob(f"{prefix}_*.feather"):
+        for path in DATA_MARKET_DIR.glob(f"{prefix}_*.feather"):
             stamp = path.stem[len(prefix) + 1:]
             try:
                 datetime.strptime(stamp, "%Y-%m-%d_%H%M")
@@ -68,7 +68,7 @@ def _read_snapshot(stamp: str, fh_path: str, price_path: str, volume_path: str,
         raise ValueError("FH snapshot changed during refresh")
     fh.index = pd.to_datetime(fh.index, errors="coerce").normalize()
     prices, volumes = read(price_path), read(volume_path)
-    pv_path = MARKET_DIR / "pv_info.json"
+    pv_path = DATA_MARKET_DIR / "pv_info.json"
     pv_info = json.loads(pv_path.read_text(encoding="utf-8"))
     return fh, prices, volumes, pv_info.get("outshares", {})
 
@@ -77,7 +77,7 @@ def _source_data(snapshot=None):
     stamp, fh_path, price_path, volume_path = snapshot or _snapshot_files()
     if not stamp or not fh_path or not price_path or not volume_path:
         return None
-    pv_path = MARKET_DIR / "pv_info.json"
+    pv_path = DATA_MARKET_DIR / "pv_info.json"
     try:
         loaded = _read_snapshot(
             stamp, str(fh_path), str(price_path), str(volume_path),

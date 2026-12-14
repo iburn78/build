@@ -160,15 +160,18 @@ PROJECTS_DIR = THIS_PROJECT.parent
 
 # project "data"
 BASE_DATA_DIR = PROJECTS_DIR / "data"
-QP_PLOTS_DIR = BASE_DATA_DIR / "market" / "plots"
+DATA_MARKET_DIR = BASE_DATA_DIR / "market"
+QP_PLOTS_DIR = DATA_MARKET_DIR / "plots"
+
 BUILD_DIR = BASE_DATA_DIR / "build"
+PROFILES_DIR = BUILD_DIR / "profiles"
+COMPONENTS_DIR = BUILD_DIR / "components"
+VALUECHAINS_DIR = BUILD_DIR / "valuechains"
+
 NEWS_DIR = BUILD_DIR / "news"
 PROFILE_NEWS_DIR = NEWS_DIR / "profiles"
 COMPONENT_NEWS_DIR = NEWS_DIR / "components"
 VALUECHAIN_NEWS_DIR = NEWS_DIR / "valuechains"
-PROFILES_DIR = BUILD_DIR / "profiles"
-COMPONENTS_DIR = BUILD_DIR / "components"
-VALUECHAINS_DIR = BUILD_DIR / "valuechains"
 
 for directory in (
     PROFILE_NEWS_DIR,
