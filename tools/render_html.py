@@ -777,9 +777,10 @@ def _render_llm_research(
     *,
     target_type: str,
     extra_action: str = "",
+    leading_action: str = "",
 ):
     research = (research or "").strip()
-    if not research and not show_delete and not extra_action:
+    if not research and not show_delete and not extra_action and not leading_action:
         return ""
 
     dialog_id = "llm-research-dialog-" + "".join(
@@ -804,6 +805,7 @@ def _render_llm_research(
     return f"""
     <div class="llm-research-trigger-row" data-object-type="{escape(target_type, quote=True)}"
         data-object-id="{escape(str(target_key), quote=True)}">
+        {leading_action}
         <button class="{research_button_class}" type="button" aria-haspopup="dialog"
             aria-controls="{escape(dialog_id, quote=True)}">Research (l)</button>
         {extra_action}
@@ -827,6 +829,18 @@ def _render_llm_research(
         </div>
     </dialog>
     """
+
+
+def _render_analysis_button(target_type: str, target_key: str, code: str | None):
+    """Render the Profile Analysis action or a Segment's parent-Profile link."""
+    if not code or not re.fullmatch(r"[A-Za-z0-9]{6}", str(code)):
+        return ""
+    code_attr = escape(str(code), quote=True)
+    if target_type == "Profile":
+        return f'<button class="analysis-popup-link" type="button" data-code="{code_attr}" aria-haspopup="dialog" title="Analysis (a)">Analysis (a)</button>'
+    if target_type == "Segment":
+        return f'<button class="analysis-profile-link" type="button" data-code="{code_attr}" title="Open parent Profile">Analysis (a)</button>'
+    return ""
 
 
 def _render_roma_plot(codes, target_key: str):
@@ -1004,6 +1018,13 @@ def render_html(target_class,
         updated=llm_research_updated,
         target_type=target_class,
         extra_action=roma_markup + cat_markup + mv_markup + fh_markup,
+        leading_action=_render_analysis_button(
+            target_class,
+            target_key,
+            (financials_dicts[0].get("meta") or {}).get("code")
+            or re.sub(r"\([A-Za-z]\)$", "", str(target_key))
+            if target_class in {"Profile", "Segment"} else None,
+        ),
     ) + _render_news(news_dir, target_class, target_key)
 
     html = template_html.read_text(encoding="utf-8")

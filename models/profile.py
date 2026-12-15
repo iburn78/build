@@ -675,6 +675,18 @@ class Profile(JsonModel):
 
         code, id = get_id(listed_company.key)
         profile = super().get_item(code, **kwargs)
+        # Refresh the Profile's FnGuide analysis cache during normal get_item
+        # access, using its own FN_UPDATE_INTERVAL_DAYS timestamp policy.
+        try:
+            from build.analysis.fn_analysis import get_profile_analysis
+
+            fn_analysis = get_profile_analysis(code)
+            if fn_analysis:
+                profile.data["fn_analysis"] = fn_analysis
+        except Exception as error:
+            # Analysis data is supplementary and must not prevent access to the
+            # underlying Profile when FnGuide is unavailable.
+            print(f"Could not refresh FnGuide analysis for {code}: {error}")
         if id:
             try:
                 return profile.get_subitems()[listed_company.key]

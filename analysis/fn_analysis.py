@@ -1,0 +1,420 @@
+"""Fetch and cache the starter FnGuide series shown in Profile Analysis popups."""
+
+from __future__ import annotations
+
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+import re
+
+import pandas as pd
+import requests
+
+from build.models.settings import FN_UPDATE_INTERVAL_DAYS
+
+
+FN_API = "https://wcomp.fnguide.com/CompanyInfo"
+SCHEMA_VERSION = 5
+CONSOLIDATION_FALLBACK = ("C", "P")  # Connected first, then separate.
+# Starter series requested for the Analysis popup. Add one entry per displayed
+# series. ``parser`` selects the FnGuide payload shape; each entry documents the
+# page/breadcrumb, API endpoint, row label, fallback scope, and source unit.
+DATA_REQUESTS = {
+    "interest_expense": {
+        "section": "financial_statements",
+        "field": "interest_expense",
+        "label": "이자비용",
+        "breadcrumb": "기업정보 > 재무제표 > 연결 (fallback 별도) > 포괄손익계산서 > 금융원가 > 이자비용",
+        "source_page": "/CompanyInfo/Finance",
+        "endpoint": "getFinIncome",
+        "parser": "financial_statement",
+        "params": {"freq_typ": "Y"},
+        "parent_label": "금융원가",
+        "column_policy": "Keep dated columns, including (최근분기); exclude 전년동기 and percentage columns.",
+        "source_unit": 100_000_000,  # FnGuide values are in 억원.
+        "unit_label": "profile",
+    },
+    "capex": {
+        "section": "financial_statements",
+        "field": "capex",
+        "label": "CAPEX",
+        "breadcrumb": "기업정보 > 투자지표 > 연결 (fallback 별도) > 기업가치지표 > FCF > CAPEX",
+        "source_page": "/CompanyInfo/Invest",
+        "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table",
+        "params": {},
+        "group_code": 4,
+        "date_policy": "Use all dated columns and sort YYYY/MM oldest to newest.",
+        "source_unit": 100_000_000,  # FnGuide values are in 억원.
+        "unit_label": "profile",
+    },
+    "ebitdaps": {
+        "section": "financial_statements", "field": "ebitdaps",
+        "label": "EBITDAPS", "display_name": "EBITDAPS",
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Per Share > EBITDAPS (원)",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 1,
+        "source_unit": 1, "unit_label": "원",
+    },
+    "adjusted_dps_common_cash": {
+        "section": "financial_statements", "field": "adjusted_dps_common_cash",
+        "label": "수정DPS(보통주,현금)", "display_name": "수정DPS (보통주, 현금)",
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Dividends > 수정DPS (보통주, 현금) (원)",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 2,
+        "source_unit": 1, "unit_label": "원",
+    },
+    "ev_ebitda": {
+        "section": "financial_statements", "field": "ev_ebitda",
+        "label": "EV/EBITDA", "display_name": "EV/EBITDA",
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Multiples > EV/EBITDA",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 3,
+        "source_unit": 1, "unit_label": "배",
+    },
+    "operating_cash_flow": {
+        "section": "financial_statements", "field": "operating_cash_flow",
+        "label": "영업활동으로인한현금흐름", "display_name": "영업활동으로인한현금흐름",
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > FCF > 영업활동으로인한현금흐름 (억원)",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 4,
+        "source_unit": 100_000_000, "unit_label": "profile",
+    },
+    "roic": {
+        "section": "financial_statements", "field": "roic",
+        "label": "ROIC", "display_name": "ROIC",
+        "breadcrumb": "기업정보 > 재무비율 > 수익성비율 > ROIC",
+        "source_page": "/CompanyInfo/FinanceRatio", "endpoint": "getRtoAccumulate",
+        "parser": "grouped_financial_table", "params": {},
+        "source_unit": 1, "unit_label": "%",
+    },
+    "target_price": {
+        "section": "consensus",
+        "field": "target_price",
+        "label": "목표주가",
+        "breadcrumb": "기업정보 > 컨센서스 > 컨센서스 시계열 추이 > 목표주가",
+        "source_page": "/CompanyInfo/Consensus",
+        "endpoint": "getCnsTrend",
+        "period_endpoint": "getCnsTrendYYMM",
+        "parser": "consensus",
+        "params": {"freq_typ": "Y", "data_typ": "1"},
+        "date_policy": "Use the actual as-of date and convert the source relative-date columns.",
+        "source_unit": 1,  # FnGuide reports this series in 원.
+        "unit_label": "원",
+    },
+    "investment_opinion": {
+        "section": "consensus",
+        "field": "investment_opinion",
+        "label": "투자의견(점수)",
+        "breadcrumb": "기업정보 > 컨센서스 > 컨센서스 시계열 추이 > 투자의견",
+        "source_page": "/CompanyInfo/Consensus",
+        "endpoint": "getCnsTrend",
+        "period_endpoint": "getCnsTrendYYMM",
+        "parser": "consensus",
+        "params": {"freq_typ": "Y", "data_typ": "1"},
+        "date_policy": "Use the actual as-of date and convert the source relative-date columns.",
+        "source_unit": 1,  # Score series has no currency scaling.
+        "unit_label": "점수",
+    },
+}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+    "Referer": "https://wcomp.fnguide.com/",
+}
+DATE_RE = re.compile(r"(?P<year>20\d{2})\s*[./-]\s*(?P<month>\d{1,2})(?:\s*[./-]\s*(?P<day>\d{1,2}))?")
+
+
+def _clean(value) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+def _date_from_label(value: str) -> date | None:
+    match = DATE_RE.search(value)
+    if not match:
+        return None
+    year, month = int(match.group("year")), int(match.group("month"))
+    if not 1 <= month <= 12:
+        return None
+    try:
+        return date(year, month, int(match.group("day") or 1))
+    except ValueError:
+        return None
+
+
+def _offset_date(reference: date, label: str) -> date | None:
+    month_match = re.search(r"(\d+)\s*개월\s*전", label)
+    year_match = re.search(r"(\d+)\s*년\s*전", label)
+    if not month_match and not year_match:
+        return None
+    months_back = int(month_match.group(1)) if month_match else 12 * int(year_match.group(1))
+    month_index = reference.year * 12 + reference.month - 1 - months_back
+    year, month = month_index // 12, month_index % 12 + 1
+    return date(year, month, min(reference.day, monthrange(year, month)[1]))
+
+
+def _number(value) -> float | None:
+    text = _clean(value).replace(",", "").replace("−", "-")
+    if text.lower() in {"", "-", "–", "—", "n/a", "nan", "null"}:
+        return None
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1]
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _dataset(endpoint: str, params: dict) -> dict:
+    response = requests.get(f"{FN_API}/{endpoint}", params=params, headers=HEADERS, timeout=25)
+    response.raise_for_status()
+    payload = response.json()
+    dataset = payload.get("dataset")
+    if dataset is None:
+        raise ValueError(f"FnGuide endpoint {endpoint} returned no dataset.")
+    return dataset
+
+
+def _cached_dataset(cache: dict, endpoint: str, params: dict) -> dict:
+    """Reuse identical endpoint payloads while collecting one Profile."""
+    key = (endpoint, tuple(sorted(params.items())))
+    if isinstance(cache.get(key), Exception):
+        raise cache[key]
+    if key not in cache:
+        try:
+            cache[key] = _dataset(endpoint, params)
+        except Exception as error:
+            cache[key] = error
+            raise
+    return cache[key]
+
+
+def _financial_series(dataset: dict, label: str, parent_label: str | None = None) -> pd.Series:
+    rows = dataset.get("data") or []
+    headers = dataset.get("header") or []
+    parent_codes = {
+        str(row.get("AC_CODE")): _clean(row.get("NAME"))
+        for row in rows
+        if row.get("AC_CODE") is not None
+    }
+    wanted = _clean(label)
+    observations = {}
+    for row in rows:
+        if _clean(row.get("NAME")) != wanted:
+            continue
+        if parent_label and parent_codes.get(str(row.get("P_AC_CODE"))) != parent_label:
+            continue
+        for header in headers:
+            column = str(header.get("CD") or "")
+            date_label = _clean(header.get("YYMM"))
+            if "전년동기" in date_label and "최근분기" not in date_label:
+                continue
+            observed = _date_from_label(date_label.replace("(최근분기)", ""))
+            value = _number(row.get(column))
+            if observed and value is not None:
+                observations[observed.strftime("%Y/%m")] = value
+    return pd.Series(observations, name=label, dtype="float64").sort_index().rename_axis("date")
+
+
+def _grouped_financial_series(dataset: dict, spec: dict) -> pd.Series:
+    headers = dataset.get("header") or []
+    wanted = _clean(spec["label"])
+    group_code = spec.get("group_code")
+    row = next((
+        item for item in dataset.get("data") or []
+        if _clean(item.get("NM")) == wanted
+        and (group_code is None or item.get("GRP_CD") == group_code)
+    ), None)
+    observations = {}
+    if row:
+        for index, header in enumerate(headers, start=1):
+            column = str(header.get("CD") or f"VAL{index}")
+            observed = _date_from_label(_clean(header.get("YYMM")))
+            value = _number(row.get(column))
+            if observed and value is not None:
+                observations[observed.strftime("%Y/%m")] = value
+    return pd.Series(observations, name=spec["field"], dtype="float64").sort_index().rename_axis("date")
+
+
+def _consensus_series(dataset: dict, label: str) -> pd.Series:
+    headers = dataset.get("header") or []
+    reference = _date_from_label(_clean(headers[0].get("NM"))) if headers else None
+    if reference is None:
+        return pd.Series(dtype="float64", name=label).rename_axis("date")
+
+    header_dates = {"VAL1": reference}
+    for header in headers:
+        column = str(header.get("ID") or "")
+        date_label = _clean(header.get("NM"))
+        observed = _date_from_label(date_label) or _offset_date(reference, date_label)
+        if column.startswith("VAL") and observed:
+            header_dates[column] = observed
+
+    row = next((item for item in dataset.get("data") or [] if _clean(item.get("ACC_NM")) == label), None)
+    observations = {}
+    if row:
+        for column, observed in header_dates.items():
+            value = _number(row.get(column))
+            if value is not None:
+                observations[observed.strftime("%Y/%m/%d")] = value
+    return pd.Series(observations, name=label, dtype="float64").sort_index().rename_axis("date")
+
+
+def _series_points(series: pd.Series, scale: float = 1.0) -> list[dict]:
+    return [{"date": str(index), "value": float(value) * scale} for index, value in series.items()]
+
+
+def _series_for_profile(code: str, endpoint: str, extra: dict, parser, dataset_cache: dict, errors: list):
+    """Prefer FnGuide consolidated data and fall back to separate data if empty."""
+    for consolidation in CONSOLIDATION_FALLBACK:
+        try:
+            params = {"cmp_cd": code, "consol_typ": consolidation, **extra}
+            dataset = _cached_dataset(dataset_cache, endpoint, params)
+            series = parser(dataset)
+            if not series.empty:
+                return series
+        except Exception as error:
+            # Keep collecting the other series; a single unavailable FnGuide
+            # feed must not discard usable observations from the remaining feeds.
+            errors.append(f"{endpoint} ({consolidation}) request failed: {error}")
+            continue
+    return parser({})
+
+
+def _consensus_series_for_profile(code: str, spec: dict, dataset_cache: dict, errors: list) -> pd.Series:
+    for consolidation in CONSOLIDATION_FALLBACK:
+        try:
+            params = {"cmp_cd": code, "consol_typ": consolidation, **spec["params"]}
+            periods = _cached_dataset(dataset_cache, spec["period_endpoint"], params)
+            if not periods:
+                continue
+            selected = periods[0].get("YYMM", "")
+            if not selected:
+                continue
+            data = _cached_dataset(
+                dataset_cache, spec["endpoint"], {**params, "select_gsym": selected}
+            )
+            series = _consensus_series(data, spec["label"])
+            if not series.empty:
+                return series
+        except Exception as error:
+            errors.append(f"{spec['endpoint']} ({consolidation}) request failed: {error}")
+            continue
+    return pd.Series(dtype="float64", name=spec["label"]).rename_axis("date")
+
+
+def _collect_requested_series(code: str, spec: dict, dataset_cache: dict, errors: list) -> pd.Series:
+    parser = spec["parser"]
+    if parser == "financial_statement":
+        row_parser = lambda dataset: _financial_series(
+            dataset, spec["label"], parent_label=spec.get("parent_label")
+        )
+        return _series_for_profile(code, spec["endpoint"], spec["params"], row_parser, dataset_cache, errors)
+    if parser == "grouped_financial_table":
+        return _series_for_profile(
+            code, spec["endpoint"], spec["params"],
+            lambda dataset: _grouped_financial_series(dataset, spec), dataset_cache, errors
+        )
+    if parser == "consensus":
+        return _consensus_series_for_profile(code, spec, dataset_cache, errors)
+    raise ValueError(f"Unknown FnGuide series parser: {parser}")
+
+
+def collect_profile_analysis(code: str, unit: float, error_sink: list | None = None) -> dict:
+    """Collect the configured observations as date-indexed pandas Series."""
+    unit = float(unit or 100_000_000)
+    result = {
+        "schema_version": SCHEMA_VERSION,
+        "financial_statements": {},
+        "consensus": {},
+        "series_meta": {},
+    }
+    dataset_cache = {}
+    errors = []
+    for spec in DATA_REQUESTS.values():
+        series = _collect_requested_series(code, spec, dataset_cache, errors)
+        scale = spec["source_unit"] / unit if spec["unit_label"] == "profile" else 1
+        result[spec["section"]][spec["field"]] = _series_points(series, scale)
+        result["series_meta"][spec["field"]] = {
+            "label": spec.get("display_name", spec["label"]),
+            "unit": unit if spec["unit_label"] == "profile" else spec["unit_label"],
+        }
+    if error_sink is not None:
+        error_sink.extend(errors)
+    if errors and not any(not isinstance(dataset, Exception) for dataset in dataset_cache.values()):
+        raise RuntimeError("All FnGuide requests failed: " + "; ".join(errors))
+    if _has_observations(result):
+        result["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return result
+
+
+def _has_observations(data: dict) -> bool:
+    return any(
+        points
+        for section in ("financial_statements", "consensus")
+        for points in (data.get(section) or {}).values()
+    )
+
+
+def _merge_partial(old: dict, new: dict) -> dict:
+    """Apply refreshed non-empty series while preserving unavailable series."""
+    merged = {**old, **new}
+    merged.pop("unit", None)
+    for section in ("financial_statements", "consensus"):
+        merged[section] = {**(old.get(section) or {}), **(new.get(section) or {})}
+        for key, values in merged[section].items():
+            if not values:
+                merged[section][key] = (old.get(section) or {}).get(key, [])
+    merged.pop("refresh_error", None)
+    return merged
+
+
+def get_profile_analysis(code: str, force: bool = False) -> dict:
+    """Read the Profile cache, refreshing it when missing, stale, or requested."""
+    from build.models.profile import Profile
+
+    if not re.fullmatch(r"[A-Za-z0-9]{6}", str(code)):
+        raise ValueError("A six-character Profile code is required.")
+    path = Profile._get_json_path_from_prefix(code)
+    if path is None:
+        raise ValueError(f"Profile {code} was not found.")
+    profile = Profile._load_from_path(path)
+    if profile is None or str(profile.code) != str(code):
+        raise ValueError(f"Profile {code} could not be loaded.")
+
+    cached = profile.data.get("fn_analysis") or {}
+    profile_unit = float((profile.financials or {}).get("meta", {}).get("unit", 100_000_000))
+    cache_metadata_changed = "unit" in cached
+    cached.pop("unit", None)
+    for metadata in (cached.get("series_meta") or {}).values():
+        if metadata.get("unit") == "profile":
+            metadata["unit"] = profile_unit
+            cache_metadata_changed = True
+    if cache_metadata_changed:
+        profile.data["fn_analysis"] = cached
+        profile.save_to_file()
+
+    timestamp = cached.get("updated")
+    stale = cached.get("schema_version") != SCHEMA_VERSION or not timestamp
+    if timestamp:
+        try:
+            stale = stale or datetime.now() - datetime.fromisoformat(timestamp) >= timedelta(days=FN_UPDATE_INTERVAL_DAYS)
+        except ValueError:
+            stale = True
+    if force or stale:
+        try:
+            fresh = collect_profile_analysis(code, profile_unit)
+        except Exception as error:
+            if not cached:
+                raise
+            cached["refresh_error"] = str(error)
+            return cached
+        if _has_observations(fresh):
+            cached = _merge_partial(cached, fresh)
+            # The timestamp only advances when this refresh returned usable values.
+            cached["updated"] = fresh["updated"]
+            profile.data["fn_analysis"] = cached
+            profile.save_to_file()
+        elif cached:
+            cached["refresh_error"] = "FnGuide returned no usable observations; saved data and timestamp were retained."
+    return cached

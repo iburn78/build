@@ -1,4 +1,4 @@
-"""Run read-only Python tasks requested by the Node server over JSON stdin."""
+"""Run Python tasks requested by the Node server over JSON stdin."""
 
 import json
 import sys
@@ -66,6 +66,11 @@ def run_task(request):
 
         figure = make_fh_figure(model_type=request["type"], model_key=request["key"])
         return json.loads(figure.to_json())
+
+    if action == "profile_analysis":
+        from build.analysis.fn_analysis import get_profile_analysis
+
+        return get_profile_analysis(request["code"], force=bool(request.get("force")))
 
     if action == "search_help":
         from build.models.settings import show_in_search

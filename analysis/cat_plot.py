@@ -19,7 +19,7 @@ XY_AXIS_OPTIONS = {
         "select_label": "PER (LTM)",
         "data_path": ("multiples", "PER_ltm"),
         "range": [0, 40],
-        "tickformat": ".2f",
+        "tickformat": ".0f",
         "ticksuffix": "",
     },
     "PER_fwd": {
@@ -27,7 +27,7 @@ XY_AXIS_OPTIONS = {
         "select_label": "PER (FWD)",
         "data_path": ("multiples", "PER_fwd"),
         "range": [0, 40],
-        "tickformat": ".2f",
+        "tickformat": ".0f",
         "ticksuffix": "",
     },
     "opmargin_ltm": {
