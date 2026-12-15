@@ -13,6 +13,11 @@ def run_task(request):
 
         return str(Path(plotly.__file__).parent / "package_data" / "plotly.min.js")
 
+    if action == "kospi_fear_greed":
+        from build.tools.market_tools import get_kospi_fear_greed
+
+        return get_kospi_fear_greed()
+
     if action == "profile_cat_plot":
         from build.analysis.cat_plot import build_profile_cat_plot_data
 
