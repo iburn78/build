@@ -365,6 +365,14 @@ class SectorAnalysis:
             'indp_short': INDIVIDUAL_PLOT_PERIOD_SHORT,
             'fh_date': self._fh_data[1],
         }
+        # Profiles and Segments provide a security code. Keep the direct KRX
+        # share count beside their financial analysis metadata; Components and
+        # Valuechains have no single issuer and therefore omit this field.
+        code = str(self.meta.get('code') or '')
+        if code and code in df_krx.index:
+            outshares = pd.to_numeric(df_krx.at[code, 'Stocks'], errors='coerce')
+            if pd.notna(outshares) and np.isfinite(outshares) and outshares > 0:
+                self.meta['outshares'] = int(outshares)
         self._foreign_holding_codes = foreign_holding_codes
         self.assess_result = {}
         self.category = {}
