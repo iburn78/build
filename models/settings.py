@@ -163,7 +163,8 @@ PROJECTS_DIR = THIS_PROJECT.parent
 BASE_DATA_DIR = PROJECTS_DIR / "data"
 DATA_MARKET_DIR = BASE_DATA_DIR / "market"
 QP_PLOTS_DIR = DATA_MARKET_DIR / "plots"
-fg_chart_fetch_period_hr = 1 # hrs
+FG_CHART_FETCH_PERIOD_HR = 1 # hrs
+IR_FX_REFRESH_PERIOD_HR = 6 # hours between rates and FX refreshes
 
 BUILD_DIR = BASE_DATA_DIR / "build"
 PROFILES_DIR = BUILD_DIR / "profiles"

@@ -24,7 +24,6 @@ mkdir -p "$LOG_DIR"
     source "$VENV_DIR/bin/activate" || exit 1
     export PYTHONPATH="$PROJECTS_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
-    printf '[%s] Running update_all_models\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
     python -u -m dataset.update_all_models
     update_status=$?
     printf '[%s] update_all_models finished with exit code %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$update_status"
