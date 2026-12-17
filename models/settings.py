@@ -7,8 +7,8 @@ from pathlib import Path
 # Project parameters:
 #------------------------------------------------------------------
 
-OLLAMA_ACCOUNT = 'cp' # 'it', (13 monthly)
-                      # 'cp', (19 monthly)
+OLLAMA_ACCOUNT = 'it' # 'it', (13 monthly)
+                      # 'cp', 
                       # 'ak', 'hm' (hotmail)
 
 # LLMs: local, ollama, openai

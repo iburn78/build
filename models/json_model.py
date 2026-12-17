@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Any, ClassVar
 import requests
 import json
+import os
 import sys
 import re
 import copy
@@ -479,16 +480,31 @@ class LLM_Manager(ABC):
         except Exception as e:
             print(f"LLM research failed for {type(target).__name__} {target.key}: {e}")
             error_text = str(e)
+            status_code = next(
+                (code for code in ("402", "429") if re.search(rf"\b{code}\b", error_text)),
+                None,
+            )
             if (
                 self.research_mode == "ollama"
-                and any(status_code in error_text for status_code in ("402", "429"))
+                and status_code is not None
                 and "https://ollama.com/api/web_search" in error_text
             ):
                 with _OLLAMA_RESEARCH_STATE_LOCK:
                     first_rate_limit = not _OLLAMA_RESEARCH_DISABLED.is_set()
                     _OLLAMA_RESEARCH_DISABLED.set()
                     if first_rate_limit:
-                        print("============= Skipping further Ollama LLM research for this build run after web-search 402/429 response =============")
+                        print(
+                            "============= Skipping further Ollama LLM research for this build run after web-search 402/429 response ============="
+                        )
+                        cron_message = (
+                            f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] "
+                            f"ALERT: Ollama web_search returned HTTP {status_code}; "
+                            "research was skipped for the rest of this build run.\n"
+                        )
+                        try:
+                            os.write(3, cron_message.encode("utf-8"))
+                        except OSError:
+                            pass
             return ""
         finally:
             self._search_results.reset(token)
