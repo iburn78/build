@@ -28,9 +28,9 @@ def _snapshot_files_for_directory_mtime(
     stamp = meta["fh_snapshot"]["timestamp"]
     return (
         stamp.replace("_", " "),
-        DATA_MARKET_DIR / "foreign_holding.feather",
-        DATA_MARKET_DIR / "fh_prices.feather",
-        DATA_MARKET_DIR / "fh_volumes.feather",
+        DATA_MARKET_DIR / "snapshot_foreignholdings.feather",
+        DATA_MARKET_DIR / "snapshot_prices.feather",
+        DATA_MARKET_DIR / "snapshot_volumes.feather",
     )
 
 
