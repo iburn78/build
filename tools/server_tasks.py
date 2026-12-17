@@ -23,6 +23,11 @@ def run_task(request):
 
         return get_rates_data()
 
+    if action == "market_flows_data":
+        from build.tools.market_tools import get_market_flows_data
+
+        return get_market_flows_data()
+
     if action == "profile_cat_plot":
         from build.analysis.cat_plot import build_profile_cat_plot_data
 

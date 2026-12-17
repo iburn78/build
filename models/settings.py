@@ -164,7 +164,8 @@ BASE_DATA_DIR = PROJECTS_DIR / "data"
 DATA_MARKET_DIR = BASE_DATA_DIR / "market"
 QP_PLOTS_DIR = DATA_MARKET_DIR / "plots"
 FG_CHART_FETCH_PERIOD_HR = 1 # hrs
-IR_FX_REFRESH_PERIOD_HR = 6 # hours between rates and FX refreshes
+IR_FX_REFRESH_PERIOD_HR = 6 # hrs between rates and FX refreshes
+MKT_FLOWS_REFRESH_PERIOD_HR = 6 # hrs
 
 BUILD_DIR = BASE_DATA_DIR / "build"
 PROFILES_DIR = BUILD_DIR / "profiles"

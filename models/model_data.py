@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,34 +23,21 @@ def _snapshot_files() -> tuple[str | None, Path | None, Path | None, Path | None
 def _snapshot_files_for_directory_mtime(
     _directory_mtime_ns: int,
 ) -> tuple[str | None, Path | None, Path | None, Path | None]:
-    """Pick the newest FH snapshot and matching-or-older price/volume snapshots."""
-    def dated_files(prefix: str) -> dict[str, Path]:
-        found = {}
-        for path in DATA_MARKET_DIR.glob(f"{prefix}_*.feather"):
-            stamp = path.stem[len(prefix) + 1:]
-            try:
-                datetime.strptime(stamp, "%Y-%m-%d_%H%M")
-            except ValueError:
-                continue
-            found[stamp] = path
-        return found
-
-    fh_files = dated_files("fh")
-    if not fh_files:
-        return None, None, None, None
-    stamp = max(fh_files)
-    price_files, volume_files = dated_files("prices"), dated_files("volumes")
-    eligible_prices = [key for key in price_files if key <= stamp]
-    eligible_volumes = [key for key in volume_files if key <= stamp]
-    price = price_files[max(eligible_prices)] if eligible_prices else None
-    volume = volume_files[max(eligible_volumes)] if eligible_volumes else None
-    return stamp.replace("_", " "), fh_files[stamp], price, volume
+    """Return the fixed FH data files and their collection timestamp."""
+    meta = json.loads((DATA_MARKET_DIR / "financials_meta.json").read_text(encoding="utf-8"))
+    stamp = meta["fh_snapshot"]["timestamp"]
+    return (
+        stamp.replace("_", " "),
+        DATA_MARKET_DIR / "foreign_holding.feather",
+        DATA_MARKET_DIR / "fh_prices.feather",
+        DATA_MARKET_DIR / "fh_volumes.feather",
+    )
 
 
 @lru_cache(maxsize=2)
 def _read_snapshot(stamp: str, fh_path: str, price_path: str, volume_path: str,
                    fh_mtime: int, price_mtime: int, volume_mtime: int,
-                   pv_mtime: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
+                   financials_meta_mtime: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     def read(path: str) -> pd.DataFrame:
         frame = pd.read_feather(path)
         if "Date" in frame.columns:
@@ -68,21 +54,20 @@ def _read_snapshot(stamp: str, fh_path: str, price_path: str, volume_path: str,
         raise ValueError("FH snapshot changed during refresh")
     fh.index = pd.to_datetime(fh.index, errors="coerce").normalize()
     prices, volumes = read(price_path), read(volume_path)
-    pv_path = DATA_MARKET_DIR / "pv_info.json"
-    pv_info = json.loads(pv_path.read_text(encoding="utf-8"))
-    return fh, prices, volumes, pv_info.get("outshares", {})
+    financials_meta = json.loads((DATA_MARKET_DIR / "financials_meta.json").read_text(encoding="utf-8"))
+    return fh, prices, volumes, financials_meta.get("outshares", {})
 
 
 def _source_data(snapshot=None):
     stamp, fh_path, price_path, volume_path = snapshot or _snapshot_files()
     if not stamp or not fh_path or not price_path or not volume_path:
         return None
-    pv_path = DATA_MARKET_DIR / "pv_info.json"
+    financials_meta_path = DATA_MARKET_DIR / "financials_meta.json"
     try:
         loaded = _read_snapshot(
             stamp, str(fh_path), str(price_path), str(volume_path),
             fh_path.stat().st_mtime_ns, price_path.stat().st_mtime_ns,
-            volume_path.stat().st_mtime_ns, pv_path.stat().st_mtime_ns,
+            volume_path.stat().st_mtime_ns, financials_meta_path.stat().st_mtime_ns,
         )
     except (OSError, ValueError, KeyError, json.JSONDecodeError):
         return None
