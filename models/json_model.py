@@ -556,7 +556,7 @@ class JsonModel(BaseModel, ABC):
     # news: NewsModel
 
     financials: dict | None = None
-    # Raw daily market series used by FH plots; intentionally excluded from HTML.
+    # Raw daily market series used by KI plots; intentionally excluded from HTML.
     data: dict = Field(default_factory=dict)
     # PrivateAttr is not included in the json file, not validated when loading
     _sub_items: dict = PrivateAttr(default_factory=dict)

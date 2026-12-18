@@ -883,19 +883,19 @@ def _render_mv_plot(code: str | None, target_type: str):
     '''
 
 
-def _render_fh_plot(code: str | None, target_type: str, target_key: str):
-    """Render a foreign-holding plot button for supported market-data models."""
+def _render_ki_plot(code: str | None, target_type: str, target_key: str):
+    """Render a key-indicators plot button for supported market-data models."""
     if target_type in {"Profile", "Segment"} and code:
         return f'''
-        <button class="fh-plot-link" type="button" aria-haspopup="dialog"
+        <button class="ki-plot-link" type="button" aria-haspopup="dialog"
             data-object-type="{escape(str(target_type), quote=True)}"
-            data-object-id="{escape(str(target_key if target_type == 'Segment' else code), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
+            data-object-id="{escape(str(target_key if target_type == 'Segment' else code), quote=True)}" title="Key Indicators plot (k)">KI plot (k)</button>
         '''
     if target_type in {"Component", "ValueChain"}:
         return f'''
-        <button class="fh-plot-link" type="button" aria-haspopup="dialog"
+        <button class="ki-plot-link" type="button" aria-haspopup="dialog"
             data-object-type="{escape(str(target_type), quote=True)}"
-            data-object-id="{escape(str(target_key), quote=True)}" title="Foreign holding plot (f)">FH plot (f)</button>
+            data-object-id="{escape(str(target_key), quote=True)}" title="Key Indicators plot (k)">KI plot (k)</button>
         '''
     return ""
 
@@ -1002,7 +1002,7 @@ def render_html(target_class,
     qual_section = _render_qualitative(qual_dict, target_class, target_key, info_section_validator)
     roma_markup = _render_roma_plot(roma_codes, target_key)
     mv_markup = _render_mv_plot(mv_plot_code, target_class)
-    fh_markup = _render_fh_plot(mv_plot_code, target_class, target_key)
+    ki_markup = _render_ki_plot(mv_plot_code, target_class, target_key)
     cat_markup = ""
     if target_class in {"Component", "ValueChain"}:
         cat_markup = f'''
@@ -1017,7 +1017,7 @@ def render_html(target_class,
         show_delete=show_research_delete,
         updated=llm_research_updated,
         target_type=target_class,
-        extra_action=roma_markup + cat_markup + mv_markup + fh_markup,
+        extra_action=roma_markup + cat_markup + mv_markup + ki_markup,
         leading_action=_render_analysis_button(
             target_class,
             target_key,

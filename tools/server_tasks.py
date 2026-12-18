@@ -76,10 +76,10 @@ def run_task(request):
 
         return json.loads(make_mv_figure(request["code"]).to_json())
 
-    if action == "fh_plot":
-        from build.analysis.fh_plot import make_fh_figure
+    if action == "ki_plot":
+        from build.analysis.ki_plot import make_ki_figure
 
-        figure = make_fh_figure(model_type=request["type"], model_key=request["key"])
+        figure = make_ki_figure(model_type=request["type"], model_key=request["key"])
         return json.loads(figure.to_json())
 
     if action == "profile_analysis":

@@ -44,15 +44,15 @@ note:
 - **beta**: Sensitivity to the benchmark (해당 구간의 일별 수익률로 추정한 단위 없는 값)
 - **indp_long** and **indp_short**: Compare each member's daily market-cap returns with the group total; estimate alpha and beta.
 
-**foreign holding(fh)**:
+**Key Indicators (KI)**:
 
 - Correlations compare daily **marcap** with foreign holding using exact matching dates
 - Segments use profiles data
 - Component: Market-cap-weighted average of available member profiles
 - ValueChain: Market-cap-weighted average of its saved Component/ValueChain member series
-- Each model JSON has a raw **data** section (not shown in HTML) with daily **fh**, **marcap**, and **amount** series for **BASE_PERIOD** plus a 20% day buffer; **data.updated** records the source FH snapshot timestamp
+- Each model JSON has a raw **data** section (not shown in HTML) with daily **fh**, **lending**, **marcap**, and **amount** series for **BASE_PERIOD** plus a 20% day buffer; **data.updated** records the source FH snapshot timestamp
 - Profile/Segment save their own FH, closing-price × outstanding-shares marcap, and closing-price × volume amount. Component and ValueChain series aggregate saved child data; FH is weighted by daily marcap and marcap/amount are summed.
-- FH plots use saved JSON data: Profile/Segment show FH plus marcap and amount; Component/ValueChain also show each direct member's normalized FH over base and measure periods.
+- KI plots combine foreign holding and lending rates in the top chart, with lending on the right axis. Profile/Segment also show marcap and amount; Component/ValueChain show direct members' normalized foreign holding and lending series over base and measure periods.
 
 note: (comp and vc) market cap and foreign holding may represent different sets of securities. Market cap comes from financial members and may be incomplete for segments, while foreign holding is derived separately from profile-level data
 

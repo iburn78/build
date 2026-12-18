@@ -59,6 +59,11 @@ MARKET_FLOW_SCREENS = {
                     "잔고주수", "잔고금액"],
     },
 }
+STOCK_LENDING_DETAIL_SCREEN = { # 대차거래내역 (use 'start' as date; 'end' no use)
+    "id": "STATSCU0100000130",
+    "columns": ["종목명", "종목코드", "체결주수", "상환주수",
+                "잔고주수", "잔고금액"],
+}
 
 
 def _fetch_bond_series(country: str, maturities: tuple[int, ...]) -> "pd.DataFrame":
@@ -131,15 +136,15 @@ def _read_rates_cache():
         return None, None, None
 
 
-def get_rates_data() -> dict:
+def get_rates_data(force: bool = False) -> dict:
     """Load cached government bond and KRW/USD series, refreshing every configured TTL."""
     ttl = max(0.0, float(IR_FX_REFRESH_PERIOD_HR)) * 3600
     cached, meta, age = _read_rates_cache()
-    if cached is not None and meta.get("cache_version") == _RATES_CACHE_VERSION and age < ttl:
+    if not force and cached is not None and meta.get("cache_version") == _RATES_CACHE_VERSION and age < ttl:
         return _rates_payload(cached, meta)
     with _RATES_CACHE_LOCK:
         cached, meta, age = _read_rates_cache()
-        if cached is not None and meta.get("cache_version") == _RATES_CACHE_VERSION and age < ttl:
+        if not force and cached is not None and meta.get("cache_version") == _RATES_CACHE_VERSION and age < ttl:
             return _rates_payload(cached, meta)
         try:
             fresh = {
@@ -254,11 +259,19 @@ def _fetch_kofia_rows(screen: dict, start: str, end: str) -> "pd.DataFrame":
     output = []
     for row in rows:
         first = str(row.get("TMPV1", ""))
-        if not (first.isdigit() and len(first) == 8):
+        if service_id != "STATSCU0100000130" and not (first.isdigit() and len(first) == 8):
             continue
         output.append({columns[index]: row.get("TMPV%d" % (index + 1))
                        for index in range(len(columns))})
     return pd.DataFrame(output, columns=columns)
+
+
+def fetch_stock_lending_snapshot(target_date: str | None = None) -> "pd.DataFrame":
+    """Fetch one date's stock lending detail snapshot for all listed companies."""
+    date = target_date or datetime.now().strftime("%Y%m%d")
+    if len(date) != 8 or not date.isdigit():
+        raise ValueError("target_date must use YYYYMMDD format")
+    return _fetch_kofia_rows(STOCK_LENDING_DETAIL_SCREEN, date, date)
 
 
 def _read_market_flows_cache():
@@ -274,15 +287,15 @@ def _read_market_flows_cache():
         return None, None, None
 
 
-def get_market_flows_data() -> dict:
+def get_market_flows_data(force: bool = False) -> dict:
     """Load cached KOFIA market-flow series, refreshing after the configured TTL."""
     ttl = max(0.0, float(MKT_FLOWS_REFRESH_PERIOD_HR)) * 3600
     cached, meta, age = _read_market_flows_cache()
-    if cached is not None and age < ttl:
+    if not force and cached is not None and age < ttl:
         return _market_flows_payload(cached, meta)
     with _RATES_CACHE_LOCK:
         cached, meta, age = _read_market_flows_cache()
-        if cached is not None and age < ttl:
+        if not force and cached is not None and age < ttl:
             return _market_flows_payload(cached, meta)
         try:
             end = datetime.now().strftime("%Y%m%d")
@@ -318,7 +331,14 @@ def _market_flows_payload(data: dict, meta: dict) -> dict:
             for row in output.to_dict(orient="records")
         ]
 
-    return {**{key: records(frame) for key, frame in data.items()}, "meta": meta}
+    return {
+        **{key: records(frame) for key, frame in data.items()},
+        "meta": {
+            **(meta or {}),
+            "base_period_days": BASE_PERIOD,
+            "measure_period_days": MEASURE_PERIOD,
+        },
+    }
 
 
 def load_kr_bonds():
@@ -345,7 +365,7 @@ def _load_rates_frame(key):
     return frame.set_index("Date").sort_index()
 
 
-def get_kospi_fear_greed() -> dict:
+def get_kospi_fear_greed(force: bool = False) -> dict:
     """Return cached KOSPI sentiment, refreshing it after the configured TTL.
 
     ``updated`` records when this local snapshot was last fetched and
@@ -378,14 +398,14 @@ def get_kospi_fear_greed() -> dict:
             return None, None
 
     cached, age_seconds = load_cache()
-    if cached is not None and age_seconds < refresh_period_seconds:
+    if not force and cached is not None and age_seconds < refresh_period_seconds:
         return cached
 
     # A chart may be opened in several tabs at once. Recheck after acquiring
     # the lock so those requests share one source fetch.
     with _KOSPI_FG_CACHE_LOCK:
         cached, age_seconds = load_cache()
-        if cached is not None and age_seconds < refresh_period_seconds:
+        if not force and cached is not None and age_seconds < refresh_period_seconds:
             return cached
 
         request = Request(KOSPI_FG_API, headers={"User-Agent": "market-data-client/1.0"})

@@ -1,4 +1,4 @@
-"""Plot saved foreign-holding and market series from model JSON data."""
+"""Plot saved key indicators and market series from model JSON data."""
 import json
 import re
 from functools import lru_cache
@@ -102,81 +102,100 @@ def _read_members(model_type: str, model: dict) -> list[tuple[str, dict]]:
 
 def _add_summary_rows(figure, row_start: int, data: dict) -> None:
     fh = _series(data, "fh").dropna()
+    lending = _series(data, "lending").dropna()
     marcap = _series(data, "marcap").dropna()
     amount = _series(data, "amount").dropna()
     if not fh.empty:
         figure.add_trace(go.Scatter(x=fh.index, y=fh.values, mode="lines+markers", name="Foreign holding"), row=row_start, col=1)
-    figure.update_yaxes(title_text="Foreign holding (%)", ticksuffix="%", row=row_start, col=1)
+    if not lending.empty:
+        figure.add_trace(go.Scatter(x=lending.index, y=lending.values, mode="lines+markers", name="Stock lending"), row=row_start, col=1, secondary_y=True)
+    figure.update_yaxes(title_text="Foreign holdings (%)", ticksuffix="%", tickformat=".1f", row=row_start, col=1)
+    figure.update_yaxes(title_text="Stock lending (% of shares outstanding)", ticksuffix="%", tickformat=".1f", nticks=6, showgrid=False, row=row_start, col=1, secondary_y=True)
     if not marcap.empty:
         figure.add_trace(go.Scatter(x=marcap.index, y=marcap.values, mode="lines", name="Marcap"), row=row_start + 1, col=1, secondary_y=False)
     if not amount.empty:
         figure.add_trace(go.Bar(x=amount.index, y=amount.values, name="Amount", marker={"color": "rgba(128,128,128,0.35)"}), row=row_start + 1, col=1, secondary_y=True)
     unit = float(data.get("unit") or DEFAULT_KRW_UNIT)
     unit_label = KRW_UNIT_KR.get(unit, f"{unit:g}")
-    figure.update_yaxes(title_text=f"Marcap ({unit_label} KRW)", row=row_start + 1, col=1, secondary_y=False)
-    figure.update_yaxes(title_text=f"Amount ({unit_label} KRW)", row=row_start + 1, col=1, secondary_y=True)
+    figure.update_yaxes(title_text=f"Marcap ({unit_label} KRW)", tickformat=".1f", row=row_start + 1, col=1, secondary_y=False)
+    figure.update_yaxes(title_text=f"Amount ({unit_label} KRW)", tickformat=".1f", row=row_start + 1, col=1, secondary_y=True)
 
 
-def _add_member_rows(figure, members: list[tuple[str, dict]], row_start: int) -> None:
+def _add_member_rows(figure, members: list[tuple[str, dict]], row: int, indicator: str, period: int) -> None:
     colors = qualitative.Plotly
-    for row, period in ((row_start, BASE_PERIOD), (row_start + 1, MEASURE_PERIOD)):
-        for index, (label, model) in enumerate(members):
-            series = _series(model.get("data") or {}, "fh").dropna().tail(period)
-            if series.empty or series.iloc[0] == 0:
-                continue
-            normalized = series / series.iloc[0] * 100
-            color = colors[index % len(colors)]
-            figure.add_trace(go.Scatter(
-                x=series.index, y=normalized.values, mode="lines+markers", name=label,
-                showlegend=(row == row_start), line={"color": color}, marker={"size": 3, "color": color},
-            ), row=row, col=1)
-        figure.update_yaxes(title_text="Normalized foreign holding (first = 100)", row=row, col=1)
+    for index, (label, model) in enumerate(members):
+        series = _series(model.get("data") or {}, indicator).dropna().tail(period)
+        if series.empty or series.iloc[0] == 0:
+            continue
+        normalized = series / series.iloc[0] * 100
+        color = colors[index % len(colors)]
+        figure.add_trace(go.Scatter(
+            x=series.index, y=normalized.values, mode="lines+markers", name=label,
+            showlegend=(row == 3 or row == 4), line={"color": color}, marker={"size": 3, "color": color},
+        ), row=row, col=1)
+    label = "Foreign Holding" if indicator == "fh" else "Lendings"
+    figure.update_yaxes(title_text=f"Normalized {label.lower()} (first = 100)", tickformat=".1f", row=row, col=1)
 
 
-def make_fh_figure(model_type: str, model_key: str):
+def make_ki_figure(model_type: str, model_key: str):
     if model_type not in MODEL_DIRS:
         raise ValueError(f"Unsupported model type: {model_type}")
     model = _read_model(model_type, model_key)
     data = model.get("data") or {}
-    if not data.get("fh"):
-        raise ValueError(f"No saved foreign-holding data for {model_type} {model_key}.")
+    if not data.get("fh") and not data.get("lending"):
+        raise ValueError(f"No saved key-indicator data for {model_type} {model_key}.")
 
     is_group = model_type in {"Component", "ValueChain"}
-    row_count = 4 if is_group else 2
-    titles = [f"Foreign holding — {model_key}", "Marcap and Amount"]
+    row_count = 6 if is_group else 2
+    titles = [f"Foreign Holdings and Stock Lending — {model_key}", "Marcap and Amount"]
     if is_group:
-        titles += [f"Members — base period ({BASE_PERIOD} days)", f"Members — measure period ({MEASURE_PERIOD} days)"]
+        titles += [f"Foreign Holding (Members) — base period ({BASE_PERIOD} days)",
+                   f"Lendings (Members) — base period ({BASE_PERIOD} days)",
+                   f"Foreign Holding (Members) — measure period ({MEASURE_PERIOD} days)",
+                   f"Lendings (Members) — measure period ({MEASURE_PERIOD} days)"]
     figure = make_subplots(
         rows=row_count, cols=1, subplot_titles=titles,
-        specs=[[{}], [{"secondary_y": True}]] + ([[{}], [{}]] if is_group else []),
-        row_heights=([0.28, 0.26, 0.23, 0.23] if is_group else [0.55, 0.45]),
+        specs=[[{"secondary_y": True}], [{"secondary_y": True}]] + ([[{}], [{}], [{}], [{}]] if is_group else []),
+        row_heights=([0.28, 0.26, 0.115, 0.115, 0.115, 0.115] if is_group else [0.55, 0.45]),
         vertical_spacing=0.06,
     )
     _add_summary_rows(figure, 1, data)
     fh = _series(data, "fh").dropna()
-    if len(fh) > MEASURE_PERIOD:
-        measure_date = fh.index[-MEASURE_PERIOD]
+    lending = _series(data, "lending").dropna()
+    timeline = fh.index.union(lending.index).sort_values()
+    if len(timeline) > MEASURE_PERIOD:
+        measure_date = timeline[-MEASURE_PERIOD]
         for row in (1, 2):
-            figure.add_vline(x=measure_date, line_color="red", line_dash="dot", line_width=1, row=row, col=1)
+            figure.add_vline(x=measure_date, line_color="red", line_dash="dot", line_width=1, row=row, col=1,
+                             annotation_text="(m)", annotation_position="top", annotation_font_color="red")
     if is_group:
-        _add_member_rows(figure, _read_members(model_type, model), 3)
+        members = _read_members(model_type, model)
+        _add_member_rows(figure, members, 3, "fh", BASE_PERIOD)
+        _add_member_rows(figure, members, 4, "lending", BASE_PERIOD)
+        _add_member_rows(figure, members, 5, "fh", MEASURE_PERIOD)
+        _add_member_rows(figure, members, 6, "lending", MEASURE_PERIOD)
     figure.update_xaxes(title_text="Date", row=row_count, col=1)
-    base_dates = fh.index[-BASE_PERIOD:]
+    base_dates = timeline[-BASE_PERIOD:]
     if base_dates.empty:
         raise ValueError(f"No dated foreign-holding data for {model_type} {model_key}.")
     base_range = [base_dates[0], base_dates[-1]]
-    for row in range(1, 4 if is_group else 3):
+    for row in range(1, 5 if is_group else 3):
         figure.update_xaxes(type="date", range=base_range, matches="x", row=row, col=1)
     if is_group:
-        measure_dates = fh.index[-MEASURE_PERIOD:]
+        measure_dates = timeline[-MEASURE_PERIOD:]
         measure_range = [measure_dates[0], measure_dates[-1]]
-        figure.update_xaxes(type="date", range=measure_range, row=4, col=1)
-    latest, corr_base, corr_measure = _fh_summary(data)
+        for row in (5, 6):
+            figure.update_xaxes(type="date", range=measure_range, row=row, col=1)
+    latest_fh, corr_base, corr_measure = _fh_summary(data)
+    latest_lending_series = lending.dropna()
+    latest_lending = f"{latest_lending_series.iloc[-1]:.1f}%" if not latest_lending_series.empty else "n/a"
+    code = (model.get("code") or model.get("profile_code")
+            or ((model.get("financials") or {}).get("meta") or {}).get("code") or model_key)
     figure.update_layout(
-        title=(f"Foreign holding — {model_key}"
-               f": <b>{latest}</b>, Corr base: <b>{corr_base}</b>, "
-               f"measure: <b>{corr_measure}</b>"),
-        autosize=True, template="plotly_white",
+        title=(f"Key Indicators - {code}, FH : <b>{latest_fh}</b>, "
+               f"Corr base: <b>{corr_base}</b>, measure: <b>{corr_measure}</b>, "
+               f"Lending: <b>{latest_lending}</b>"),
+        autosize=True, height=(1500 if is_group else 800), template="plotly_white",
         hovermode="x unified", showlegend=True,
         legend={"title": {"text": "Members"}, "x": 1.02, "y": 0.98, "xanchor": "left", "yanchor": "top"},
         margin={"l": 85, "r": 220, "t": 115, "b": 45},
