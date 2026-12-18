@@ -137,3 +137,12 @@ note: (comp and vc) market cap and foreign holding may represent different sets 
 - 신용거래대주: 증권사에서 주식을 빌려 시장에 매도
 - 대차잔고: 빌린 주식 중 아직 상환되지 않은 주식의 잔액
 - 신용거래대주 잔고: 신용거래 제도를 통해 빌린 주식의 잔액
+
+### Notes
+
+currently only stock lending is implemented
+
+- 대차잔고 증가 ↔ 공매도 거래량 증가: 대체로 양(+)의 관계
+- 대차잔고 증가 ↔ 공매도 잔고 증가: 양(+)의 관계가 기대되나 괴리 존재
+- 대차잔고 증가 ↔ 주가 수익률: 음(-)의 관계 가능
+- 대차잔고 증가 ↔ 미래 공매도 거래량: 선행지표 가능성
