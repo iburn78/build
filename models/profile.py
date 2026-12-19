@@ -675,18 +675,15 @@ class Profile(JsonModel):
 
         code, id = get_id(listed_company.key)
         profile = super().get_item(code, **kwargs)
-        # Refresh the Profile's FnGuide analysis cache during normal get_item
-        # access, using its own FN_UPDATE_INTERVAL_DAYS timestamp policy.
-        try:
-            from build.analysis.fn_analysis import get_profile_analysis
+        # Read the saved FnGuide ratios. Downloads and popup refreshes calculate them.
+        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
 
-            fn_analysis = get_profile_analysis(code)
-            if fn_analysis:
-                profile.data["fn_analysis"] = fn_analysis
-        except Exception as error:
-            # Analysis data is supplementary and must not prevent access to the
-            # underlying Profile when FnGuide is unavailable.
-            print(f"Could not refresh FnGuide analysis for {code}: {error}")
+        cost = latest_cost_assessment(profile.data.get("fn_analysis"))
+        if set_cost_assessment(profile.financials, cost):
+            profile.save_to_file()
+        # Segments are loaded before the Profile assessment is synchronized.
+        for segment in profile.get_subitems().values():
+            segment.copy_parent_cost_assessment(cost)
         if id:
             try:
                 return profile.get_subitems()[listed_company.key]

@@ -5,7 +5,7 @@ import unicodedata
 from html import escape
 from datetime import datetime
 from build.tools.tools import get_FN_GUIDE_url, get_NAVER_url
-from build.models.settings import BASE_DATA_DIR, MAX_SEGMENTS
+from build.models.settings import BASE_DATA_DIR, COST_ASSESS_PRECISION, MAX_SEGMENTS
 from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS, QP_PLOTS_DIR
 from pydantic import BaseModel
 from pathlib import Path
@@ -30,7 +30,7 @@ DISPLAY_KEY_DICT = {
 
 year = str(datetime.today().year)
 
-def _fmt_value(key, value):
+def _fmt_value(key, value, precision=None):
     if value is None:
         return "-"
 
@@ -52,6 +52,9 @@ def _fmt_value(key, value):
             if value
             else '<span class="false_bool">✗</span>'
         )
+
+    if precision is not None and isinstance(value, (int, float)):
+        return f"{value:,.{max(0, -precision)}f}"
 
     if isinstance(value, float):
         return f"{value:,.6g}"
@@ -124,7 +127,7 @@ def _classification_button(label, level):
     )
 
 def _value_row(key, values=None, level=0, chart=True, classification_level=None,
-               group_divider=False, group_end=False):
+               group_divider=False, group_end=False, precision=None):
     values = values or []
 
     nums = []
@@ -178,7 +181,7 @@ def _value_row(key, values=None, level=0, chart=True, classification_level=None,
         displayed_value = (
             _classification_button(original, classification_level)
             if classification_level
-            else f"<span>{_fmt_value(key, original)}</span>"
+            else f"<span>{_fmt_value(key, original, precision)}</span>"
         )
         cells.append(f'''
                             <td class="value">
@@ -257,6 +260,11 @@ def _render_rows(
                 level=level,
                 chart=key not in no_chart_keys,
                 classification_level=classification_level,
+                precision=COST_ASSESS_PRECISION if current_path in {
+                    "assess_data.1time_cost.capex_ratio(%)",
+                    "assess_data.1time_cost.interest_ratio(%)",
+                    "assess_data.1time_cost.1time_cost(%)",
+                } else None,
                 group_divider=current_path in {
                     "assess_result.opincome_pgrowing",
                     "assess_result.alpha_level",
@@ -832,14 +840,12 @@ def _render_llm_research(
 
 
 def _render_analysis_button(target_type: str, target_key: str, code: str | None):
-    """Render the Profile Analysis action or a Segment's parent-Profile link."""
+    """Render the Profile Analysis action."""
     if not code or not re.fullmatch(r"[A-Za-z0-9]{6}", str(code)):
         return ""
     code_attr = escape(str(code), quote=True)
     if target_type == "Profile":
         return f'<button class="analysis-popup-link" type="button" data-code="{code_attr}" aria-haspopup="dialog" title="Analysis (a)">Analysis (a)</button>'
-    if target_type == "Segment":
-        return f'<button class="analysis-profile-link" type="button" data-code="{code_attr}" title="Open parent Profile">Analysis (a)</button>'
     return ""
 
 
@@ -874,7 +880,7 @@ def _render_roma_plot(codes, target_key: str):
 
 def _render_mv_plot(code: str | None, target_type: str):
     """Render the on-demand market-cap movement plot button."""
-    if target_type not in {"Profile", "Segment"} or not code:
+    if target_type != "Profile" or not code:
         return ""
     return f'''
         <button class="mv-plot-link" type="button" aria-haspopup="dialog"
@@ -885,11 +891,11 @@ def _render_mv_plot(code: str | None, target_type: str):
 
 def _render_ki_plot(code: str | None, target_type: str, target_key: str):
     """Render a key-indicators plot button for supported market-data models."""
-    if target_type in {"Profile", "Segment"} and code:
+    if target_type == "Profile" and code:
         return f'''
         <button class="ki-plot-link" type="button" aria-haspopup="dialog"
             data-object-type="{escape(str(target_type), quote=True)}"
-            data-object-id="{escape(str(target_key if target_type == 'Segment' else code), quote=True)}" title="Key Indicators plot (k)">KI plot (k)</button>
+            data-object-id="{escape(str(code), quote=True)}" title="Key Indicators plot (k)">KI plot (k)</button>
         '''
     if target_type in {"Component", "ValueChain"}:
         return f'''
@@ -1000,9 +1006,9 @@ def render_html(target_class,
         news_updated,
     )
     qual_section = _render_qualitative(qual_dict, target_class, target_key, info_section_validator)
-    roma_markup = _render_roma_plot(roma_codes, target_key)
-    mv_markup = _render_mv_plot(mv_plot_code, target_class)
-    ki_markup = _render_ki_plot(mv_plot_code, target_class, target_key)
+    roma_markup = _render_roma_plot(roma_codes, target_key) if target_class != "Segment" else ""
+    mv_markup = _render_mv_plot(mv_plot_code, target_class) if target_class != "Segment" else ""
+    ki_markup = _render_ki_plot(mv_plot_code, target_class, target_key) if target_class != "Segment" else ""
     cat_markup = ""
     if target_class in {"Component", "ValueChain"}:
         cat_markup = f'''

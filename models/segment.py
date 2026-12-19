@@ -1,4 +1,5 @@
 from pydantic import Field
+import json
 from build.tools.tools import sanitized_filename, get_id
 from build.models.settings import PROFILES_DIR, PROFILE_NEWS_DIR, SEGMENT_SEARCH_THEME
 from build.models.json_model import JsonModel, InfoSection, NewsModel, LLM_Manager
@@ -93,6 +94,29 @@ class Segment(JsonModel):
 
     news: News | None = None
     llm_manager: ClassVar[Segment_LLM_Manager] = Segment_LLM_Manager()
+
+    def copy_parent_cost_assessment(self, assessment: dict | None = None) -> None:
+        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
+
+        if assessment is None:
+            from build.models.profile import Profile
+
+            path = Profile._get_json_path_from_prefix(self.profile_code)
+            try:
+                parent = json.loads(path.read_text(encoding="utf-8")) if path else {}
+            except (OSError, ValueError):
+                parent = {}
+            assessment = ((parent.get("financials") or {}).get("assess_data") or {}).get("1time_cost")
+            if assessment is None:
+                assessment = latest_cost_assessment((parent.get("data") or {}).get("fn_analysis"))
+        if set_cost_assessment(self.financials, assessment):
+            self.save_to_file()
+
+    @classmethod
+    def get_item(cls, key, **kwargs):
+        segment = super().get_item(key, **kwargs)
+        segment.copy_parent_cost_assessment()
+        return segment
 
     def _get_name(self):
         return f"{self.profile_name}({self.id})"

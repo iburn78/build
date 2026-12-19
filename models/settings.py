@@ -50,6 +50,7 @@ NEWS_WEB_SEARCH_TOOL_ENABLE = True # if not sufficient news is collected, then l
 # research
 LLM_RESEARCH_REFRESH_THRES = 90 # days
 FN_UPDATE_INTERVAL_DAYS = 30 # days; refresh cached FnGuide Profile analysis series
+COST_ASSESS_PRECISION = -1  # Decimal exponent for 1time_cost assessment values.
 SEARCH_CONTEXT_SIZE = "medium" # openai setting
 MAX_RESULT_OLLAMA_WEB_SEARCH = 7  # None uses Ollama's maximum of 10 results
 OLLAMA_WEB_SEARCH_RESULT_CONTENT_CHARS = 5000  # Set to None to include full result content

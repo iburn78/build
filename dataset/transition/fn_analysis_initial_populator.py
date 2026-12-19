@@ -24,7 +24,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from data.tools.load import get_df_krx
 from build.analysis.fn_analysis import (
     _merge_partial,
+    _prepare_analysis,
     collect_profile_analysis,
+    latest_cost_assessment,
+    set_cost_assessment,
 )
 from build.models.profile import Profile
 from build.models.settings import FN_UPDATE_INTERVAL_DAYS
@@ -91,14 +94,16 @@ def populate(limit: int | None = None, resume: bool = False) -> None:
             if profile is None or str(profile.code) != code:
                 raise ValueError(f"Could not load Profile JSON at {path}")
 
-            unit = (profile.financials or {}).get("meta", {}).get("unit", 100_000_000)
+            meta = (profile.financials or {}).get("meta") or {}
+            unit = meta.get("unit", 100_000_000)
             collection_errors = []
-            fresh = collect_profile_analysis(code, unit, error_sink=collection_errors)
-            analysis = _merge_partial(profile.data.get("fn_analysis") or {}, fresh)
+            fresh = collect_profile_analysis(code, unit, error_sink=collection_errors, profile_meta=meta)
+            analysis = _prepare_analysis(_merge_partial(profile.data.get("fn_analysis") or {}, fresh), meta)
             # The randomized stamp is intentional for this one-time transition:
             # it spreads ordinary get_item refreshes across the next 30 days.
             analysis["updated"] = _random_recent_timestamp()
             profile.data["fn_analysis"] = analysis
+            set_cost_assessment(profile.financials, latest_cost_assessment(analysis))
             profile.save_to_file()
             with progress_path.open("a", encoding="utf-8") as progress_file:
                 progress_file.write(code + "\n")

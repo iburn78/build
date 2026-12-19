@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date, datetime, timedelta
+from math import isfinite
 import re
 
 import pandas as pd
 import requests
 
-from build.models.settings import FN_UPDATE_INTERVAL_DAYS
+from build.models.settings import COST_ASSESS_PRECISION, FN_UPDATE_INTERVAL_DAYS
 
 
 FN_API = "https://wcomp.fnguide.com/CompanyInfo"
@@ -19,21 +20,17 @@ CONSOLIDATION_FALLBACK = ("C", "P")  # Connected first, then separate.
 # series. ``parser`` selects the FnGuide payload shape; each entry documents the
 # page/breadcrumb, API endpoint, row label, fallback scope, and source unit.
 DATA_REQUESTS = {
-    "interest_expense": {
-        "section": "financial_statements",
-        "field": "interest_expense",
-        "label": "이자비용",
-        "breadcrumb": "기업정보 > 재무제표 > 연결 (fallback 별도) > 포괄손익계산서 > 금융원가 > 이자비용",
-        "source_page": "/CompanyInfo/Finance",
-        "endpoint": "getFinIncome",
-        "parser": "financial_statement",
-        "params": {"freq_typ": "Y"},
-        "parent_label": "금융원가",
-        "column_policy": "Keep dated columns, including (최근분기); exclude 전년동기 and percentage columns.",
-        "source_unit": 100_000_000,  # FnGuide values are in 억원.
-        "unit_label": "profile",
+    "operating_cash_flow": {
+        "precision": 0,
+        "section": "financial_statements", "field": "operating_cash_flow",
+        "label": "영업활동으로인한현금흐름", "display_name": "영업활동으로인한현금흐름",
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > FCF > 영업활동으로인한현금흐름 (억원)",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 4,
+        "source_unit": 100_000_000, "unit_label": "profile",
     },
     "capex": {
+        "precision": 0,
         "section": "financial_statements",
         "field": "capex",
         "label": "CAPEX",
@@ -47,7 +44,23 @@ DATA_REQUESTS = {
         "source_unit": 100_000_000,  # FnGuide values are in 억원.
         "unit_label": "profile",
     },
+    "interest_expense": {
+        "precision": 0,
+        "section": "financial_statements",
+        "field": "interest_expense",
+        "label": "이자비용",
+        "breadcrumb": "기업정보 > 재무제표 > 연결 (fallback 별도) > 포괄손익계산서 > 금융원가 > 이자비용",
+        "source_page": "/CompanyInfo/Finance",
+        "endpoint": "getFinIncome",
+        "parser": "financial_statement",
+        "params": {"freq_typ": "Y"},
+        "parent_label": "금융원가",
+        "column_policy": "Keep dated columns, including (최근분기); exclude 전년동기 and percentage columns.",
+        "source_unit": 100_000_000,  # FnGuide values are in 억원.
+        "unit_label": "profile",
+    },
     "ebitdaps": {
+        "precision": 0,
         "section": "financial_statements", "field": "ebitdaps",
         "label": "EBITDAPS", "display_name": "EBITDAPS",
         "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Per Share > EBITDAPS (원)",
@@ -55,7 +68,26 @@ DATA_REQUESTS = {
         "parser": "grouped_financial_table", "params": {}, "group_code": 1,
         "source_unit": 1, "unit_label": "원",
     },
+    "ev_ebitda": {
+        "section": "financial_statements", "field": "ev_ebitda",
+        "label": "EV/EBITDA", "display_name": "EV/EBITDA",
+        "precision": -1,
+        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Multiples > EV/EBITDA",
+        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
+        "parser": "grouped_financial_table", "params": {}, "group_code": 3,
+        "source_unit": 1, "unit_label": "배",
+    },
+    "roic": {
+        "section": "financial_statements", "field": "roic",
+        "label": "ROIC", "display_name": "ROIC",
+        "precision": -1,
+        "breadcrumb": "기업정보 > 재무비율 > 수익성비율 > ROIC",
+        "source_page": "/CompanyInfo/FinanceRatio", "endpoint": "getRtoAccumulate",
+        "parser": "grouped_financial_table", "params": {},
+        "source_unit": 1, "unit_label": "%",
+    },
     "adjusted_dps_common_cash": {
+        "precision": 0,
         "section": "financial_statements", "field": "adjusted_dps_common_cash",
         "label": "수정DPS(보통주,현금)", "display_name": "수정DPS (보통주, 현금)",
         "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Dividends > 수정DPS (보통주, 현금) (원)",
@@ -63,31 +95,8 @@ DATA_REQUESTS = {
         "parser": "grouped_financial_table", "params": {}, "group_code": 2,
         "source_unit": 1, "unit_label": "원",
     },
-    "ev_ebitda": {
-        "section": "financial_statements", "field": "ev_ebitda",
-        "label": "EV/EBITDA", "display_name": "EV/EBITDA",
-        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > Multiples > EV/EBITDA",
-        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
-        "parser": "grouped_financial_table", "params": {}, "group_code": 3,
-        "source_unit": 1, "unit_label": "배",
-    },
-    "operating_cash_flow": {
-        "section": "financial_statements", "field": "operating_cash_flow",
-        "label": "영업활동으로인한현금흐름", "display_name": "영업활동으로인한현금흐름",
-        "breadcrumb": "기업정보 > 투자지표 > 기업가치지표 > FCF > 영업활동으로인한현금흐름 (억원)",
-        "source_page": "/CompanyInfo/Invest", "endpoint": "getInvValueIndex",
-        "parser": "grouped_financial_table", "params": {}, "group_code": 4,
-        "source_unit": 100_000_000, "unit_label": "profile",
-    },
-    "roic": {
-        "section": "financial_statements", "field": "roic",
-        "label": "ROIC", "display_name": "ROIC",
-        "breadcrumb": "기업정보 > 재무비율 > 수익성비율 > ROIC",
-        "source_page": "/CompanyInfo/FinanceRatio", "endpoint": "getRtoAccumulate",
-        "parser": "grouped_financial_table", "params": {},
-        "source_unit": 1, "unit_label": "%",
-    },
     "target_price": {
+        "precision": 0,
         "section": "consensus",
         "field": "target_price",
         "label": "목표주가",
@@ -105,6 +114,7 @@ DATA_REQUESTS = {
         "section": "consensus",
         "field": "investment_opinion",
         "label": "투자의견(점수)",
+        "display_name": "투자의견", "precision": -1,
         "breadcrumb": "기업정보 > 컨센서스 > 컨센서스 시계열 추이 > 투자의견",
         "source_page": "/CompanyInfo/Consensus",
         "endpoint": "getCnsTrend",
@@ -114,6 +124,35 @@ DATA_REQUESTS = {
         "date_policy": "Use the actual as-of date and convert the source relative-date columns.",
         "source_unit": 1,  # Score series has no currency scaling.
         "unit_label": "점수",
+    },
+}
+# Display precision is a decimal exponent. Zero shows integers and -1 shows one decimal.
+# Derived fields replace their source rows in the popup. Their amounts use shares / unit.
+DERIVED_FIELD = {
+    "capex_ratio": {
+        "after": "capex", "numerator": ["capex"],
+        "denominator": "operating_cash_flow", "scale": 100,
+        "label": "capex_ratio (%)", "unit_label": "", "precision": -1,
+    },
+    "interest_ratio": {
+        "after": "interest_expense", "numerator": ["interest_expense"],
+        "denominator": "operating_cash_flow", "scale": 100,
+        "label": "interest_ratio (%)", "unit_label": "", "precision": -1,
+    },
+    "1time_cost": {
+        "after": "interest_expense",
+        "numerator": ["capex", "interest_expense"],
+        "denominator": "operating_cash_flow", "scale": 100,
+        "label": "1time_cost (%)", "unit_label": "", "precision": -1,
+        "note": "* 1time_cost (%) = (CAPEX + 이자비용) / 영업활동현금흐름 × 100",
+    },
+    "ebitda": {
+        "source": "ebitdaps", "multiply_by": "outshares", "divide_by": "unit",
+        "label": "EBITDA", "unit_label": "profile", "precision": 0,
+    },
+    "dividend": {
+        "source": "adjusted_dps_common_cash", "multiply_by": "outshares", "divide_by": "unit",
+        "label": "Dividend", "unit_label": "profile", "precision": 0,
     },
 }
 HEADERS = {
@@ -320,7 +359,8 @@ def _collect_requested_series(code: str, spec: dict, dataset_cache: dict, errors
     raise ValueError(f"Unknown FnGuide series parser: {parser}")
 
 
-def collect_profile_analysis(code: str, unit: float, error_sink: list | None = None) -> dict:
+def collect_profile_analysis(code: str, unit: float, error_sink: list | None = None,
+                             profile_meta: dict | None = None) -> dict:
     """Collect the configured observations as date-indexed pandas Series."""
     unit = float(unit or 100_000_000)
     result = {
@@ -345,7 +385,7 @@ def collect_profile_analysis(code: str, unit: float, error_sink: list | None = N
         raise RuntimeError("All FnGuide requests failed: " + "; ".join(errors))
     if _has_observations(result):
         result["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-    return result
+    return _prepare_analysis(result, profile_meta or {"unit": unit})
 
 
 def _has_observations(data: dict) -> bool:
@@ -369,6 +409,126 @@ def _merge_partial(old: dict, new: dict) -> dict:
     return merged
 
 
+def _order_analysis_series(data: dict) -> dict:
+    """Order source and derived series together using the request configuration."""
+    for section in ("financial_statements", "consensus"):
+        series = data.get(section) or {}
+        fields = []
+        for spec in DATA_REQUESTS.values():
+            if spec["section"] != section:
+                continue
+            field = spec["field"]
+            fields.append(field)
+            fields.extend(output for output, derived in DERIVED_FIELD.items()
+                          if derived.get("after", derived.get("source")) == field)
+        data[section] = {
+            **{field: series[field] for field in fields if field in series},
+            **{field: values for field, values in series.items() if field not in fields},
+        }
+    return data
+
+
+def _prepare_analysis(data: dict, meta: dict) -> dict:
+    """Build persistent derived series and display metadata from saved source data."""
+    data = {
+        **data,
+        "financial_statements": dict(data.get("financial_statements") or {}),
+        "consensus": dict(data.get("consensus") or {}),
+        "series_meta": dict(data.get("series_meta") or {}),
+    }
+    data["financial_statements"].pop("one_time_spend", None)
+    data["series_meta"].pop("one_time_spend", None)
+    unit = meta.get("unit") or 0
+    for spec in DATA_REQUESTS.values():
+        field = spec["field"]
+        data["series_meta"][field] = {
+            "label": spec.get("display_name", spec["label"]),
+            "unit": unit if spec["unit_label"] == "profile" else spec["unit_label"],
+            "precision": spec.get("precision", 0),
+            "display": not any(derived.get("source") == field for derived in DERIVED_FIELD.values()),
+        }
+    series = data["financial_statements"]
+    for output, spec in DERIVED_FIELD.items():
+        if "numerator" in spec:
+            inputs = [*spec["numerator"], spec["denominator"]]
+            values = [{point["date"]: point["value"] for point in series.get(field, [])
+                       if point.get("value") is not None} for field in inputs]
+            dates = set.intersection(*(set(points) for points in values))
+            series[output] = [
+                {"date": date, "value": sum(points[date] for points in values[:-1])
+                 / values[-1][date] * spec.get("scale", 1)}
+                for date in sorted(dates) if values[-1][date] != 0
+            ]
+        else:
+            source = spec["source"]
+            if source not in series:
+                continue
+            try:
+                multiplier = float(meta.get(spec["multiply_by"]) or 0)
+                divisor = float(meta.get(spec["divide_by"]) or 0)
+            except (TypeError, ValueError):
+                multiplier = divisor = 0
+            series[output] = [
+                {**point, "value": point["value"] * multiplier / divisor}
+                for point in series[source] if point.get("value") is not None
+            ] if multiplier > 0 and divisor > 0 else []
+        data["series_meta"][output] = {
+            "label": spec["label"],
+            "unit": unit if spec["unit_label"] == "profile" else spec["unit_label"],
+            "precision": spec.get("precision", 0),
+            "display": True,
+            **({"note": spec["note"]} if "note" in spec else {}),
+        }
+    return _order_analysis_series(data)
+
+
+def latest_cost_assessment(analysis: dict | None) -> dict:
+    """Read the saved cost ratios for the latest operating cash-flow period."""
+    series = (analysis or {}).get("financial_statements") or {}
+
+    def observations(field):
+        return {point["date"]: point["value"] for point in series.get(field, [])
+                if point.get("date") and isinstance(point.get("value"), (int, float))
+                and isfinite(point["value"])}
+
+    cash_flow = observations("operating_cash_flow")
+    period = max(cash_flow, default=None)
+    assessment = {
+        "capex_ratio(%)": observations("capex_ratio").get(period),
+        "interest_ratio(%)": observations("interest_ratio").get(period),
+        "1time_cost(%)": observations("1time_cost").get(period),
+    }
+    return _round_cost_assessment(assessment)
+
+
+def _round_cost_assessment(assessment: dict) -> dict:
+    assessment = dict(assessment)
+    if "1time_cost (%)" in assessment:
+        assessment.setdefault("1time_cost(%)", assessment.pop("1time_cost (%)"))
+    return {key: round(value, -COST_ASSESS_PRECISION) if value is not None else None
+            for key, value in assessment.items()}
+
+
+def set_cost_assessment(financials: dict | None, assessment: dict) -> bool:
+    """Update the supplementary assessment without changing soundness criteria."""
+    if financials is None:
+        return False
+    assessment = _round_cost_assessment(assessment)
+    assess_data = financials.setdefault("assess_data", {})
+    if assess_data.get("1time_cost") == assessment:
+        return False
+    ordered = {}
+    for key, value in assess_data.items():
+        if key == "1time_cost":
+            continue
+        ordered[key] = value
+        if key == "soundness":
+            ordered["1time_cost"] = dict(assessment)
+    ordered.setdefault("1time_cost", dict(assessment))
+    financials["assess_data"] = ordered
+    return True
+
+
 def get_profile_analysis(code: str, force: bool = False) -> dict:
     """Read the Profile cache, refreshing it when missing, stale, or requested."""
     from build.models.profile import Profile
@@ -383,16 +543,15 @@ def get_profile_analysis(code: str, force: bool = False) -> dict:
         raise ValueError(f"Profile {code} could not be loaded.")
 
     cached = profile.data.get("fn_analysis") or {}
-    profile_unit = float((profile.financials or {}).get("meta", {}).get("unit", 100_000_000))
-    cache_metadata_changed = "unit" in cached
-    cached.pop("unit", None)
-    for metadata in (cached.get("series_meta") or {}).values():
-        if metadata.get("unit") == "profile":
-            metadata["unit"] = profile_unit
-            cache_metadata_changed = True
-    if cache_metadata_changed:
-        profile.data["fn_analysis"] = cached
-        profile.save_to_file()
+    profile_meta = (profile.financials or {}).get("meta") or {}
+    profile_unit = float(profile_meta.get("unit", 100_000_000))
+    if cached:
+        prepared = _prepare_analysis({k: v for k, v in cached.items() if k != "unit"}, profile_meta)
+        assessment_changed = set_cost_assessment(profile.financials, latest_cost_assessment(prepared))
+        if prepared != cached or assessment_changed:
+            cached = prepared
+            profile.data["fn_analysis"] = cached
+            profile.save_to_file()
 
     timestamp = cached.get("updated")
     stale = cached.get("schema_version") != SCHEMA_VERSION or not timestamp
@@ -403,17 +562,18 @@ def get_profile_analysis(code: str, force: bool = False) -> dict:
             stale = True
     if force or stale:
         try:
-            fresh = collect_profile_analysis(code, profile_unit)
+            fresh = collect_profile_analysis(code, profile_unit, profile_meta=profile_meta)
         except Exception as error:
             if not cached:
                 raise
             cached["refresh_error"] = str(error)
             return cached
         if _has_observations(fresh):
-            cached = _merge_partial(cached, fresh)
+            cached = _prepare_analysis(_merge_partial(cached, fresh), profile_meta)
             # The timestamp only advances when this refresh returned usable values.
             cached["updated"] = fresh["updated"]
             profile.data["fn_analysis"] = cached
+            set_cost_assessment(profile.financials, latest_cost_assessment(cached))
             profile.save_to_file()
         elif cached:
             cached["refresh_error"] = "FnGuide returned no usable observations; saved data and timestamp were retained."
