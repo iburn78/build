@@ -31,7 +31,7 @@ note:
 
 - **capex_ratio(%)**: CAPEX / operating cash flow × 100.
 - **interest_ratio(%)**: Interest expense / operating cash flow × 100.
-- **1time_cost(%)**: Sum of the two ratios for the latest operating cash-flow period. Missing inputs or zero cash flow yield `null` for the affected ratio.
+- **1time_cost(%)**: Sum of the two ratios for the latest operating cash-flow period. Missing inputs or nonpositive cash flow yield `null` for the affected ratio.
 - Profiles read the saved FnGuide ratios. Segments copy the parent Profile's assessment. These metrics do not affect the soundness criteria.
 
 **volatility**:

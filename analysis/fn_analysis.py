@@ -457,7 +457,7 @@ def _prepare_analysis(data: dict, meta: dict) -> dict:
             series[output] = [
                 {"date": date, "value": sum(points[date] for points in values[:-1])
                  / values[-1][date] * spec.get("scale", 1)}
-                for date in sorted(dates) if values[-1][date] != 0
+                for date in sorted(dates) if values[-1][date] > 0
             ]
         else:
             source = spec["source"]
@@ -493,6 +493,8 @@ def latest_cost_assessment(analysis: dict | None) -> dict:
 
     cash_flow = observations("operating_cash_flow")
     period = max(cash_flow, default=None)
+    if period is None or cash_flow[period] <= 0:
+        return {"capex_ratio(%)": None, "interest_ratio(%)": None, "1time_cost(%)": None}
     assessment = {
         "capex_ratio(%)": observations("capex_ratio").get(period),
         "interest_ratio(%)": observations("interest_ratio").get(period),
