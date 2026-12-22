@@ -1,4 +1,5 @@
 import hashlib
+import json
 import math
 import re
 import unicodedata
@@ -10,6 +11,11 @@ from build.models.settings import TEMPLATE_HTML, COLLAPSED_PATHS, NO_CHART_KEYS,
 from pydantic import BaseModel
 from pathlib import Path
 from markdown_it import MarkdownIt
+
+
+def financials_html_marker(financials_dicts: list) -> str:
+    encoded = json.dumps(financials_dicts, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return f"<!-- financials:{hashlib.sha256(encoded).hexdigest()} -->"
 
 # can use full path or key_only
 DISPLAY_KEY_DICT = {
@@ -974,6 +980,10 @@ def render_html(target_class,
             f"{len(financials_dicts)} financial records."
         )
 
+    financials_marker = (
+        financials_html_marker(financials_dicts)
+        if target_class in {"Profile", "Segment"} else ""
+    )
     needs_alignment = not _same_signature(*financials_dicts)
     if needs_alignment:
         financials_dicts = _align_dicts(*financials_dicts)
@@ -1039,6 +1049,8 @@ def render_html(target_class,
     html = html.replace("{{ financials }}", financials_section)
     html = html.replace("{{ qualitative }}", qual_section)
     html = html.replace("{{ news }}", news_section)
+    if financials_marker:
+        html += "\n" + financials_marker + "\n"
 
     if output_file.is_file() and output_file.read_text(encoding="utf-8") == html:
         return

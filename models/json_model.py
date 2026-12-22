@@ -60,7 +60,7 @@ from build.models.settings import (
     LLM_RESEARCH_REFRESH_THRES,
     TRIGGER_LLM_WEB_SEARCH,
 )
-from build.tools.render_html import render_html
+from build.tools.render_html import financials_html_marker, render_html
 from build.tools.crawl_news import crawl_news
 
 # A hosted Ollama web-search 402/429 response disables research for the rest of
@@ -676,6 +676,23 @@ class JsonModel(BaseModel, ABC):
         )
         # print(f"Saved {type(self).__name__}: {jp.name} (in {jp.parent})")
 
+    def _sync_before_publish(self, **kwargs) -> bool:
+        """Add or update derived financial fields here before publishing.
+
+        Override in subclasses and return True if persisted data changed.
+        Do not save JSON or render HTML in this hook.
+        """
+        return False
+
+    def _financials_html_needs_refresh(self) -> bool:
+        if type(self).__name__ not in {"Profile", "Segment"}:
+            return False
+        path = self.get_json_path().with_suffix(".html")
+        if not path.is_file():
+            return True
+        records = [self.financials] + [item.financials for item in self.get_subitems().values()]
+        return financials_html_marker(records) not in path.read_text(encoding="utf-8")
+
     def get_qualitative_dict(self) -> dict:
         # Return a dictionary for HTML rendering, including the InfoSection.
         s = type(self.info_section).__name__
@@ -1109,6 +1126,13 @@ class JsonModel(BaseModel, ABC):
     # and financials when available.
     @classmethod
     def get_item(cls, key, **kwargs):
+        """Run the model update and publish its final state.
+
+        1. Load or create the model and update financials and subitems.
+        2. Update market data.
+        3. Synchronize derived fields in `_sync_before_publish`.
+        4. Save changed JSON and render HTML from the final state.
+        """
         exact_key_only = kwargs.pop("_exact_key_only", False)
         if exact_key_only:
             exact_path = cls.DIR / f"{sanitized_filename(str(key).strip())}.json"
@@ -1145,7 +1169,7 @@ class JsonModel(BaseModel, ABC):
             changed = True
             created = True
 
-        # Children are populated by _update/_create_new_item, allowing aggregate
+        # Phase 2. Children are populated by _update/_create_new_item, allowing aggregate
         # models to consume their saved series without rereading raw snapshots.
         try:
             from build.models.model_data import update_model_data
@@ -1160,13 +1184,17 @@ class JsonModel(BaseModel, ABC):
 
         if created:
             item._refresh_llm_research()
-            
+
+        # Phase 3. Finalize derived fields before either artifact is written.
+        changed = item._sync_before_publish(**kwargs) or changed
+        # Phase 4. Publish at most once for this model in this call.
         if changed:
             item.save_to_file()
             item.create_html()
-        elif item._financials_unchanged:
+        else:
             html_path = item.get_json_path().with_suffix(".html")
-            if item._derived_html_changed or not html_path.is_file():
+            derived_html_changed = item._financials_unchanged and item._derived_html_changed
+            if derived_html_changed or not html_path.is_file() or item._financials_html_needs_refresh():
                 item.create_html()
 
         return item

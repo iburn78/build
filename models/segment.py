@@ -95,13 +95,16 @@ class Segment(JsonModel):
     news: News | None = None
     llm_manager: ClassVar[Segment_LLM_Manager] = Segment_LLM_Manager()
 
-    def copy_parent_cost_assessment(self, assessment: dict | None = None) -> None:
-        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
-
-        if assessment is None:
+    @classmethod
+    def get_item(cls, key, **kwargs):
+        # Profile builds supply the current assessment before the parent is saved.
+        # Standalone segment builds read the last saved parent assessment.
+        if "_cost_assessment" not in kwargs:
             from build.models.profile import Profile
+            from build.analysis.fn_analysis import latest_cost_assessment
 
-            path = Profile._get_json_path_from_prefix(self.profile_code)
+            code, _ = get_id(str(key))
+            path = Profile._get_json_path_from_prefix(code)
             try:
                 parent = json.loads(path.read_text(encoding="utf-8")) if path else {}
             except (OSError, ValueError):
@@ -109,14 +112,16 @@ class Segment(JsonModel):
             assessment = ((parent.get("financials") or {}).get("assess_data") or {}).get("1time_cost")
             if assessment is None:
                 assessment = latest_cost_assessment((parent.get("data") or {}).get("fn_analysis"))
-        if set_cost_assessment(self.financials, assessment):
-            self.save_to_file()
+            kwargs["_cost_assessment"] = assessment
+        return super().get_item(key, **kwargs)
 
-    @classmethod
-    def get_item(cls, key, **kwargs):
-        segment = super().get_item(key, **kwargs)
-        segment.copy_parent_cost_assessment()
-        return segment
+    def _sync_before_publish(self, **kwargs) -> bool:
+        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
+
+        assessment = kwargs.get("_cost_assessment")
+        if assessment is None:
+            assessment = latest_cost_assessment(None)
+        return set_cost_assessment(self.financials, assessment)
 
     def _get_name(self):
         return f"{self.profile_name}({self.id})"

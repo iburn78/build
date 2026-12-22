@@ -365,6 +365,9 @@ class Profile(JsonModel):
         return super().get_search_key(sk)
 
     def _get_subitems(self):
+        from build.analysis.fn_analysis import latest_cost_assessment
+
+        cost = latest_cost_assessment(self.data.get("fn_analysis"))
         self._sub_items.clear()
         if self.info_section.reviewed:
             # print(f"Creating or updating segments for profile {self.name}")
@@ -399,6 +402,7 @@ class Profile(JsonModel):
                     revenue_share=revenue_share,
                     opmargin=opmargin,
                     trend=trend,
+                    _cost_assessment=cost,
                 )
 
         # Reconcile even when review or segment creation is disabled, so stale
@@ -675,18 +679,14 @@ class Profile(JsonModel):
 
         code, id = get_id(listed_company.key)
         profile = super().get_item(code, **kwargs)
-        # Read the saved FnGuide ratios. Downloads and popup refreshes calculate them.
-        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
-
-        cost = latest_cost_assessment(profile.data.get("fn_analysis"))
-        if set_cost_assessment(profile.financials, cost):
-            profile.save_to_file()
-        # Segments are loaded before the Profile assessment is synchronized.
-        for segment in profile.get_subitems().values():
-            segment.copy_parent_cost_assessment(cost)
         if id:
             try:
                 return profile.get_subitems()[listed_company.key]
             except:
                 print(f"Segment {key} for {profile.name} is unavailable. Using the profile; rerun after reviewing the segments.")
         return profile
+
+    def _sync_before_publish(self, **kwargs) -> bool:
+        from build.analysis.fn_analysis import latest_cost_assessment, set_cost_assessment
+
+        return set_cost_assessment(self.financials, latest_cost_assessment(self.data.get("fn_analysis")))
