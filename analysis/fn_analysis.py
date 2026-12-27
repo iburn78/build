@@ -110,9 +110,9 @@ DATA_REQUESTS = {
         "source_unit": 1,  # FnGuide reports this series in 원.
         "unit_label": "원",
     },
-    "investment_opinion": {
+    "invest_grade": {
         "section": "consensus",
-        "field": "investment_opinion",
+        "field": "invest_grade",
         "label": "투자의견(점수)",
         "display_name": "투자의견", "precision": -1,
         "breadcrumb": "기업정보 > 컨센서스 > 컨센서스 시계열 추이 > 투자의견",
@@ -531,6 +531,44 @@ def set_cost_assessment(financials: dict | None, assessment: dict) -> bool:
     return True
 
 
+def update_profile_analysis(profile, force: bool = False) -> tuple[bool, str | None]:
+    """Refresh an in-memory Profile when needed. The caller saves the model."""
+    cached = profile.data.get("fn_analysis") or {}
+    meta = (profile.financials or {}).get("meta") or {}
+    changed = False
+    if cached:
+        prepared = _prepare_analysis({k: v for k, v in cached.items() if k != "unit"}, meta)
+        assessment_changed = set_cost_assessment(profile.financials, latest_cost_assessment(prepared))
+        if prepared != cached or assessment_changed:
+            cached = prepared
+            profile.data["fn_analysis"] = cached
+            changed = True
+
+    timestamp = cached.get("updated")
+    stale = (not _has_observations(cached) or cached.get("schema_version") != SCHEMA_VERSION
+             or not timestamp)
+    if timestamp:
+        try:
+            stale = stale or datetime.now() - datetime.fromisoformat(timestamp) >= timedelta(days=FN_UPDATE_INTERVAL_DAYS)
+        except (ValueError, TypeError):
+            stale = True
+    if force or stale:
+        try:
+            fresh = collect_profile_analysis(str(profile.code), float(meta.get("unit") or 100_000_000),
+                                             profile_meta=meta)
+        except Exception as error:
+            return changed, str(error)
+        if _has_observations(fresh):
+            cached = _prepare_analysis(_merge_partial(cached, fresh), meta)
+            cached["updated"] = fresh["updated"]
+            profile.data["fn_analysis"] = cached
+            set_cost_assessment(profile.financials, latest_cost_assessment(cached))
+            changed = True
+        else:
+            return changed, "FnGuide returned no usable observations; saved data and timestamp were retained."
+    return changed, None
+
+
 def get_profile_analysis(code: str, force: bool = False) -> dict:
     """Read the Profile cache, refreshing it when missing, stale, or requested."""
     from build.models.profile import Profile
@@ -544,39 +582,18 @@ def get_profile_analysis(code: str, force: bool = False) -> dict:
     if profile is None or str(profile.code) != str(code):
         raise ValueError(f"Profile {code} could not be loaded.")
 
-    cached = profile.data.get("fn_analysis") or {}
-    profile_meta = (profile.financials or {}).get("meta") or {}
-    profile_unit = float(profile_meta.get("unit", 100_000_000))
-    if cached:
-        prepared = _prepare_analysis({k: v for k, v in cached.items() if k != "unit"}, profile_meta)
-        assessment_changed = set_cost_assessment(profile.financials, latest_cost_assessment(prepared))
-        if prepared != cached or assessment_changed:
-            cached = prepared
-            profile.data["fn_analysis"] = cached
-            profile.save_to_file()
+    changed, error = update_profile_analysis(profile, force=force)
+    if error and not profile.data.get("fn_analysis"):
+        raise RuntimeError(error)
+    from build.analysis.consensus import sync_consensus
 
-    timestamp = cached.get("updated")
-    stale = cached.get("schema_version") != SCHEMA_VERSION or not timestamp
-    if timestamp:
-        try:
-            stale = stale or datetime.now() - datetime.fromisoformat(timestamp) >= timedelta(days=FN_UPDATE_INTERVAL_DAYS)
-        except ValueError:
-            stale = True
-    if force or stale:
-        try:
-            fresh = collect_profile_analysis(code, profile_unit, profile_meta=profile_meta)
-        except Exception as error:
-            if not cached:
-                raise
-            cached["refresh_error"] = str(error)
-            return cached
-        if _has_observations(fresh):
-            cached = _prepare_analysis(_merge_partial(cached, fresh), profile_meta)
-            # The timestamp only advances when this refresh returned usable values.
-            cached["updated"] = fresh["updated"]
-            profile.data["fn_analysis"] = cached
-            set_cost_assessment(profile.financials, latest_cost_assessment(cached))
-            profile.save_to_file()
-        elif cached:
-            cached["refresh_error"] = "FnGuide returned no usable observations; saved data and timestamp were retained."
-    return cached
+    changed = sync_consensus(profile) or changed
+    if changed:
+        profile.save_to_file()
+    cached = profile.data.get("fn_analysis") or {}
+    result = {**cached, "derived_consensus": profile.data.get("consensus") or {},
+              "derived_consensus_unit": profile.data.get("unit") or
+              ((profile.financials or {}).get("meta") or {}).get("unit", 100_000_000)}
+    if error:
+        result["refresh_error"] = error
+    return result

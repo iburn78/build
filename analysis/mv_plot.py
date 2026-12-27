@@ -10,6 +10,7 @@ from build.models.settings import (
     MV_MIN_MARCAP,
 )
 from plotly.subplots import make_subplots
+from build.analysis.plot_ticks import independent_ticks
 from data.tools.load import df_krx, get_prices
 prices = get_prices()
 
@@ -85,11 +86,13 @@ def make_mv_figure(code: str, min_mc: float = MV_MIN_MARCAP, n: int = MV_CLOSEST
         closest_codes = get_closests(code, period, min_mc=min_mc, n=n).index.tolist()
         plot_codes = [code, *closest_codes]
         window = prices.loc[:, plot_codes].sort_index().tail(period)
+        values = []
         for plot_code in plot_codes:
             series = window[plot_code].dropna()
             if series.empty or series.iloc[0] == 0:
                 continue
             normalized = series / series.iloc[0] * 100
+            values.extend(normalized.tolist())
             name = str(plot_code)
             if plot_code in df_krx.index:
                 name = f"{plot_code} {df_krx.at[plot_code, 'Name']}"
@@ -106,7 +109,7 @@ def make_mv_figure(code: str, min_mc: float = MV_MIN_MARCAP, n: int = MV_CLOSEST
             )
 
         figure.update_yaxes(
-            title_text="Normalized price (first = 100)", row=row, col=1
+            title_text="Normalized price (first = 100)", row=row, col=1, **independent_ticks(values)
         )
 
     figure.update_xaxes(title_text="Date", row=2, col=1)

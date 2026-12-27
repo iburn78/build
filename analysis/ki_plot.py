@@ -10,6 +10,7 @@ from plotly.colors import qualitative
 from plotly.subplots import make_subplots
 
 from build.models.settings import BASE_PERIOD, MEASURE_PERIOD, PROFILES_DIR, COMPONENTS_DIR, VALUECHAINS_DIR
+from build.analysis.plot_ticks import independent_ticks
 from build.tools.analysis_tools import DEFAULT_KRW_UNIT, KRW_UNIT_KR
 
 MODEL_DIRS = {
@@ -75,6 +76,7 @@ def _fh_summary(data: dict) -> tuple[str, str, str]:
     return latest, correlation(BASE_PERIOD), correlation(MEASURE_PERIOD)
 
 
+
 def _read_members(model_type: str, model: dict) -> list[tuple[str, dict]]:
     if model_type == "Component":
         result = []
@@ -104,37 +106,81 @@ def _add_summary_rows(figure, row_start: int, data: dict) -> None:
     fh = _series(data, "fh").dropna()
     lending = _series(data, "lending").dropna()
     marcap = _series(data, "marcap").dropna()
+    current_marcap = marcap
+    historical = _series(data, "consensus_marcap").dropna()
+    if not historical.empty:
+        marcap = pd.concat([historical, marcap]).sort_index()
+        marcap = marcap[~marcap.index.duplicated(keep="last")]
     amount = _series(data, "amount").dropna()
     if not fh.empty:
         figure.add_trace(go.Scatter(x=fh.index, y=fh.values, mode="lines+markers", name="Foreign holding"), row=row_start, col=1)
     if not lending.empty:
         figure.add_trace(go.Scatter(x=lending.index, y=lending.values, mode="lines+markers", name="Stock lending"), row=row_start, col=1, secondary_y=True)
-    figure.update_yaxes(title_text="Foreign holdings (%)", ticksuffix="%", tickformat=".1f", row=row_start, col=1)
-    figure.update_yaxes(title_text="Stock lending (% of shares outstanding)", ticksuffix="%", tickformat=".1f", nticks=6, showgrid=False, row=row_start, col=1, secondary_y=True)
-    if not marcap.empty:
-        figure.add_trace(go.Scatter(x=marcap.index, y=marcap.values, mode="lines", name="Marcap"), row=row_start + 1, col=1, secondary_y=False)
+    figure.update_yaxes(title_text="Foreign holdings (%)", row=row_start, col=1, **independent_ticks(fh, "%"))
+    figure.update_yaxes(title_text="Stock lending (% of shares outstanding)", showgrid=False, row=row_start, col=1, secondary_y=True, **independent_ticks(lending, "%"))
+    if not current_marcap.empty:
+        figure.add_trace(go.Scatter(x=current_marcap.index, y=current_marcap.values, mode="lines", name="Marcap"), row=row_start + 1, col=1, secondary_y=False)
+    if not historical.empty:
+        figure.add_trace(go.Scatter(x=historical.index, y=historical.values, mode="markers",
+                                    marker={"size": 4}, name="Historical marcap", showlegend=False),
+                         row=row_start + 1, col=1, secondary_y=False)
     if not amount.empty:
         figure.add_trace(go.Bar(x=amount.index, y=amount.values, name="Amount", marker={"color": "rgba(128,128,128,0.35)"}), row=row_start + 1, col=1, secondary_y=True)
     unit = float(data.get("unit") or DEFAULT_KRW_UNIT)
     unit_label = KRW_UNIT_KR.get(unit, f"{unit:g}")
-    figure.update_yaxes(title_text=f"Marcap ({unit_label} KRW)", tickformat=".1f", row=row_start + 1, col=1, secondary_y=False)
-    figure.update_yaxes(title_text=f"Amount ({unit_label} KRW)", tickformat=".1f", row=row_start + 1, col=1, secondary_y=True)
+    consensus = data.get("consensus") or {}
+    capacities = _series(consensus, "increase_capacity").dropna()
+    targets = _series(consensus, "target_marcap").dropna()
+    marker_dates, marker_values, marker_labels = [], [], []
+    for day, capacity in capacities.items():
+        actual = marcap.asof(day) if not marcap.empty else None
+        if actual is None or pd.isna(actual) or actual <= 0:
+            continue
+        marker_dates.append(day)
+        marker_values.append(targets.get(day, actual * (1 + capacity / 100)))
+        marker_labels.append(f"{capacity:+.1f}%")
+    if marker_dates:
+        figure.add_trace(go.Scatter(
+            x=marker_dates, y=marker_values, mode="markers+text", name="Increase capacity",
+            marker={"symbol": "triangle-up", "size": 10, "color": "#d97706"},
+            text=marker_labels, textposition="top center", cliponaxis=False,
+            hovertemplate="%{x|%Y-%m-%d}<br>Increase capacity %{text}<extra></extra>",
+        ), row=row_start + 1, col=1, secondary_y=False)
+    grades = _series(consensus, "invest_grade").dropna()
+    if not grades.empty:
+        grade_dates, grade_values = list(grades.index), list(grades.values)
+        grade_labels = [f"{value:.2f}".rstrip("0").rstrip(".") for value in grade_values]
+        if not marcap.empty and marcap.index[-1] > grade_dates[-1]:
+            grade_dates.append(marcap.index[-1])
+            grade_values.append(grade_values[-1])
+            grade_labels.append("")
+        # Use a separate hidden axis, leaving the amount scale independent.
+        figure.add_trace(go.Scatter(
+            x=grade_dates, y=grade_values, xaxis="x2", yaxis="y9",
+            mode="lines+markers+text", line={"shape": "hv", "color": "#7c3aed", "width": 2},
+            marker={"size": 4}, text=grade_labels, textposition="bottom center", cliponaxis=False, name="Investment grade",
+            hovertemplate="%{x|%Y-%m-%d}<br>Invest grade %{y:.2f}<extra></extra>",
+        ))
+        figure.update_layout(yaxis9={"overlaying": "y3", "anchor": "x2", "range": [0, 5], "visible": False})
+    figure.update_yaxes(title_text=f"Marcap ({unit_label} KRW)", row=row_start + 1, col=1, secondary_y=False, **independent_ticks([*marcap, *marker_values]))
+    figure.update_yaxes(title_text=f"Amount ({unit_label} KRW)", showgrid=False, row=row_start + 1, col=1, secondary_y=True, **independent_ticks([0, *amount]))
 
 
 def _add_member_rows(figure, members: list[tuple[str, dict]], row: int, indicator: str, period: int) -> None:
     colors = qualitative.Plotly
+    values = []
     for index, (label, model) in enumerate(members):
         series = _series(model.get("data") or {}, indicator).dropna().tail(period)
         if series.empty or series.iloc[0] == 0:
             continue
         normalized = series / series.iloc[0] * 100
+        values.extend(normalized.tolist())
         color = colors[index % len(colors)]
         figure.add_trace(go.Scatter(
             x=series.index, y=normalized.values, mode="lines+markers", name=label,
             showlegend=(row == 3 or row == 4), line={"color": color}, marker={"size": 3, "color": color},
         ), row=row, col=1)
-    label = "Foreign Holding" if indicator == "fh" else "Lendings"
-    figure.update_yaxes(title_text=f"Normalized {label.lower()} (first = 100)", tickformat=".1f", row=row, col=1)
+    figure.update_yaxes(row=row, col=1, **independent_ticks(values))
 
 
 def make_ki_figure(model_type: str, model_key: str):
@@ -147,17 +193,17 @@ def make_ki_figure(model_type: str, model_key: str):
 
     is_group = model_type in {"Component", "ValueChain"}
     row_count = 6 if is_group else 2
-    titles = [f"Foreign Holdings and Stock Lending — {model_key}", "Marcap and Amount"]
+    titles = [f"Foreign Holdings and Stock Lending — {model_key}", "Marcap, Amount, Consensus (increase_capacity, invest_grade)"]
     if is_group:
-        titles += [f"Foreign Holding (Members) — base period ({BASE_PERIOD} days)",
-                   f"Lendings (Members) — base period ({BASE_PERIOD} days)",
-                   f"Foreign Holding (Members) — measure period ({MEASURE_PERIOD} days)",
-                   f"Lendings (Members) — measure period ({MEASURE_PERIOD} days)"]
+        titles += [f"Foreign Holding (members, normalized 100) — base period ({BASE_PERIOD} days)",
+                   f"Lendings (members, normalized 100) — base period ({BASE_PERIOD} days)",
+                   f"Foreign Holding (members, normalized 100) — measure period ({MEASURE_PERIOD} days)",
+                   f"Lendings (members, normalized 100) — measure period ({MEASURE_PERIOD} days)"]
     figure = make_subplots(
         rows=row_count, cols=1, subplot_titles=titles,
         specs=[[{"secondary_y": True}], [{"secondary_y": True}]] + ([[{}], [{}], [{}], [{}]] if is_group else []),
-        row_heights=([0.28, 0.26, 0.115, 0.115, 0.115, 0.115] if is_group else [0.55, 0.45]),
-        vertical_spacing=0.06,
+        row_heights=([0.20, 0.19, 0.15, 0.15, 0.15, 0.15] if is_group else [0.20, 0.19]),
+        vertical_spacing=0.035 if is_group else 0.097,
     )
     _add_summary_rows(figure, 1, data)
     fh = _series(data, "fh").dropna()
@@ -195,7 +241,7 @@ def make_ki_figure(model_type: str, model_key: str):
         title=(f"Key Indicators - {code}, FH : <b>{latest_fh}</b>, "
                f"Corr base: <b>{corr_base}</b>, measure: <b>{corr_measure}</b>, "
                f"Lending: <b>{latest_lending}</b>"),
-        autosize=True, height=(1500 if is_group else 800), template="plotly_white",
+        autosize=True, height=(2700 if is_group else 1075), template="plotly_white",
         hovermode="x unified", showlegend=True,
         legend={"title": {"text": "Members"}, "x": 1.02, "y": 0.98, "xanchor": "left", "yanchor": "top"},
         margin={"l": 85, "r": 220, "t": 115, "b": 45},

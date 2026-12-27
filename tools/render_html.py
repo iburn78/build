@@ -17,6 +17,36 @@ def financials_html_marker(financials_dicts: list) -> str:
     encoded = json.dumps(financials_dicts, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
     return f"<!-- financials:{hashlib.sha256(encoded).hexdigest()} -->"
 
+
+def analysis_html_marker(data: dict) -> str:
+    encoded = json.dumps(data or {}, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return f"<!-- profile-analysis:{hashlib.sha256(encoded).hexdigest()} -->"
+
+
+def analysis_payload(kind: str, data: dict) -> dict:
+    data = data or {}
+    payload = dict(data.get("fn_analysis") or {}) if kind == "Profile" else {}
+    payload["derived_consensus"] = data.get("consensus") or {}
+    if payload["derived_consensus"].get("target_marcap"):
+        payload["derived_consensus_unit"] = data.get("unit")
+    return payload
+
+
+def _render_analysis_data(data: dict) -> str:
+    # Prevent JSON values from closing the script element.
+    def json_values(value):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        if isinstance(value, dict):
+            return {key: json_values(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [json_values(item) for item in value]
+        return value
+
+    payload = json.dumps(json_values(data or {}), ensure_ascii=False, default=str, allow_nan=False)
+    payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return f'<script type="application/json" id="profile-analysis-data">{payload}</script>'
+
 # can use full path or key_only
 DISPLAY_KEY_DICT = {
     "shape.financials": "financials (in unit)",
@@ -817,7 +847,7 @@ def _render_llm_research(
         research_hash_attr = f' data-research-hash="{research_hash}"'
         delete_button = '<button class="llm-research-delete-button" type="button">Delete</button>'
     return f"""
-    <div class="llm-research-trigger-row" data-object-type="{escape(target_type, quote=True)}"
+    <div class="function_buttons" data-object-type="{escape(target_type, quote=True)}"
         data-object-id="{escape(str(target_key), quote=True)}">
         {leading_action}
         <button class="{research_button_class}" type="button" aria-haspopup="dialog"
@@ -846,13 +876,13 @@ def _render_llm_research(
 
 
 def _render_analysis_button(target_type: str, target_key: str, code: str | None):
-    """Render the Profile Analysis action."""
-    if not code or not re.fullmatch(r"[A-Za-z0-9]{6}", str(code)):
+    """Render the Analysis action for saved model data."""
+    if target_type not in {"Profile", "Segment", "Component", "ValueChain"}:
         return ""
-    code_attr = escape(str(code), quote=True)
-    if target_type == "Profile":
-        return f'<button class="analysis-popup-link" type="button" data-code="{code_attr}" aria-haspopup="dialog" title="Analysis (a)">Analysis (a)</button>'
-    return ""
+    key = code if target_type == "Profile" else target_key
+    if not key:
+        return ""
+    return f'<button class="analysis-popup-link" type="button" data-code="{escape(str(key), quote=True)}" data-object-type="{escape(target_type, quote=True)}" aria-haspopup="dialog" title="Analysis (a)">Analysis (a)</button>'
 
 
 def _render_roma_plot(codes, target_key: str):
@@ -968,7 +998,8 @@ def render_html(target_class,
                 llm_research_updated: str = "",
                 show_research_delete: bool = False,
                 roma_codes=None,
-                mv_plot_code: str | None = None):
+                mv_plot_code: str | None = None,
+                analysis_data: dict | None = None):
 
     if not financials_dicts:
         raise ValueError("dict_list cannot be empty")
@@ -1027,7 +1058,7 @@ def render_html(target_class,
             data-object-id="{escape(str(target_key), quote=True)}"
             title="Category plot (n)">Cat plot (n)</button>
         '''
-    news_section = _render_llm_research(
+    actions_section = _render_llm_research(
         llm_research,
         target_key,
         show_delete=show_research_delete,
@@ -1041,16 +1072,24 @@ def render_html(target_class,
             or re.sub(r"\([A-Za-z]\)$", "", str(target_key))
             if target_class in {"Profile", "Segment"} else None,
         ),
-    ) + _render_news(news_dir, target_class, target_key)
+    )
+    if target_class in {"Profile", "Segment", "Component", "ValueChain"}:
+        actions_section += "\n" + _render_analysis_data(analysis_data or {})
+    news_section = _render_news(news_dir, target_class, target_key)
 
     html = template_html.read_text(encoding="utf-8")
+    if "{{ actions }}" not in html:
+        financials_section += "\n" + actions_section
     html = html.replace("{{ page_name }}", page_name)
     html = html.replace("{{ year }}", year)
     html = html.replace("{{ financials }}", financials_section)
+    html = html.replace("{{ actions }}", actions_section)
     html = html.replace("{{ qualitative }}", qual_section)
     html = html.replace("{{ news }}", news_section)
     if financials_marker:
         html += "\n" + financials_marker + "\n"
+    if target_class in {"Profile", "Segment", "Component", "ValueChain"}:
+        html += "\n" + analysis_html_marker(analysis_data or {}) + "\n"
 
     if output_file.is_file() and output_file.read_text(encoding="utf-8") == html:
         return

@@ -109,6 +109,11 @@ class Segment(JsonModel):
                 parent = json.loads(path.read_text(encoding="utf-8")) if path else {}
             except (OSError, ValueError):
                 parent = {}
+            kwargs.setdefault("_consensus_parent", {
+                "analysis": (parent.get("data") or {}).get("fn_analysis") or {},
+                "meta": (parent.get("financials") or {}).get("meta") or {},
+                "marcap": (parent.get("data") or {}).get("marcap") or {},
+            })
             assessment = ((parent.get("financials") or {}).get("assess_data") or {}).get("1time_cost")
             if assessment is None:
                 assessment = latest_cost_assessment((parent.get("data") or {}).get("fn_analysis"))

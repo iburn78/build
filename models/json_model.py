@@ -60,7 +60,7 @@ from build.models.settings import (
     LLM_RESEARCH_REFRESH_THRES,
     TRIGGER_LLM_WEB_SEARCH,
 )
-from build.tools.render_html import financials_html_marker, render_html
+from build.tools.render_html import analysis_html_marker, analysis_payload, financials_html_marker, render_html
 from build.tools.crawl_news import crawl_news
 
 # A hosted Ollama web-search 402/429 response disables research for the rest of
@@ -685,13 +685,18 @@ class JsonModel(BaseModel, ABC):
         return False
 
     def _financials_html_needs_refresh(self) -> bool:
-        if type(self).__name__ not in {"Profile", "Segment"}:
+        kind = type(self).__name__
+        if kind not in {"Profile", "Segment", "Component", "ValueChain"}:
             return False
         path = self.get_json_path().with_suffix(".html")
         if not path.is_file():
             return True
-        records = [self.financials] + [item.financials for item in self.get_subitems().values()]
-        return financials_html_marker(records) not in path.read_text(encoding="utf-8")
+        html = path.read_text(encoding="utf-8")
+        if kind in {"Profile", "Segment"}:
+            records = [self.financials] + [item.financials for item in self.get_subitems().values()]
+            if financials_html_marker(records) not in html:
+                return True
+        return analysis_html_marker(analysis_payload(kind, self.data)) not in html
 
     def get_qualitative_dict(self) -> dict:
         # Return a dictionary for HTML rendering, including the InfoSection.
@@ -1146,7 +1151,14 @@ class JsonModel(BaseModel, ABC):
 
             if item:
                 # print(f"{cls.__name__} JSON loaded: {json_path}")
-                changed = item._update(**kwargs)
+                analysis_changed = False
+                if type(item).__name__ == "Profile":
+                    from build.analysis.fn_analysis import update_profile_analysis
+
+                    analysis_changed, error = update_profile_analysis(item)
+                    if error:
+                        print(f"Could not refresh FnGuide analysis for {item.key}: {error}")
+                changed = item._update(**kwargs) or analysis_changed
                 if changed:
                     pass
                     # print(f"Updated existing JSON for {key}")
@@ -1169,6 +1181,14 @@ class JsonModel(BaseModel, ABC):
             changed = True
             created = True
 
+        if created and type(item).__name__ == "Profile":
+            from build.analysis.fn_analysis import update_profile_analysis
+
+            analysis_changed, error = update_profile_analysis(item)
+            changed = analysis_changed or changed
+            if error:
+                print(f"Could not refresh FnGuide analysis for {item.key}: {error}")
+
         # Phase 2. Children are populated by _update/_create_new_item, allowing aggregate
         # models to consume their saved series without rereading raw snapshots.
         try:
@@ -1177,6 +1197,9 @@ class JsonModel(BaseModel, ABC):
             changed = update_model_data(item) or changed
         except Exception as error:
             print(f"Could not update market data for {type(item).__name__} {item.key}: {error}")
+
+        from build.analysis.consensus import sync_consensus
+        changed = sync_consensus(item, kwargs.get("_consensus_parent")) or changed
 
         saved_classification = (item.financials or {}).get("meta", {}).get("classification")
         if item._classification_is_complete(saved_classification):
@@ -1270,4 +1293,5 @@ class JsonModel(BaseModel, ABC):
                     llm_research_updated=getattr(self, "llm_research_updated", ""),
                     show_research_delete=callable(research_getter),
                     roma_codes=roma_plot_items,
-                    mv_plot_code=mv_plot_code)
+                    mv_plot_code=mv_plot_code,
+                    analysis_data=analysis_payload(type(self).__name__, self.data))

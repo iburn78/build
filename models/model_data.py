@@ -210,5 +210,9 @@ def update_model_data(model) -> bool:
         current = _aggregate_data(model, stamp, lending_stamp)
     if not current:
         return False
+    # Market snapshots replace market fields, while analysis is independently maintained.
+    for key in ("fn_analysis", "consensus", "consensus_marcap"):
+        if key in old:
+            current[key] = old[key]
     model.data = current
     return True

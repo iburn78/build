@@ -84,9 +84,9 @@ def update_llm_research_html(model):
         ),
         "html.parser",
     )
-    new_row = fragment.select_one(".llm-research-trigger-row")
+    new_row = fragment.select_one(".function_buttons, .llm-research-trigger-row")
     new_dialog = fragment.select_one(".llm-research-dialog")
-    old_row = soup.select_one(".llm-research-trigger-row")
+    old_row = soup.select_one(".function_buttons, .llm-research-trigger-row")
     old_dialog = soup.select_one(".llm-research-dialog")
 
     if old_row:

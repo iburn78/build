@@ -403,6 +403,11 @@ class Profile(JsonModel):
                     opmargin=opmargin,
                     trend=trend,
                     _cost_assessment=cost,
+                    _consensus_parent={
+                        "analysis": self.data.get("fn_analysis") or {},
+                        "meta": (self.financials or {}).get("meta") or {},
+                        "marcap": self.data.get("marcap") or {},
+                    },
                 )
 
         # Reconcile even when review or segment creation is disabled, so stale

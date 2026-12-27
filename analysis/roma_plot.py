@@ -4,6 +4,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from build.tools.tools import get_name
 from build.analysis.sector_analysis import FinancialsData, DEFAULT_KRW_UNIT, KRW_UNIT_KR
+from build.analysis.plot_ticks import independent_ticks
 
 def draw_roma(codes, names = None, scales=[10, 1, 100, 1], *, show=False):
     if names is None or len(names) != len(codes):
@@ -263,6 +264,7 @@ def draw_roma(codes, names = None, scales=[10, 1, 100, 1], *, show=False):
                 xaxis=dict(
                     title=f'Revenue ({REVENUE_SCALE_LABEL})',
                     range=xrange,
+                    **independent_ticks(xrange),
                     showbackground=True,
                     backgroundcolor='white',
                     showgrid=True,
@@ -273,6 +275,7 @@ def draw_roma(codes, names = None, scales=[10, 1, 100, 1], *, show=False):
                 yaxis=dict(
                     title=f'Operating income ({OPINCOME_SCALE_LABEL})',
                     range=yrange,
+                    **independent_ticks(yrange),
                     showbackground=True,
                     backgroundcolor='white',
                     showgrid=True,
@@ -283,6 +286,7 @@ def draw_roma(codes, names = None, scales=[10, 1, 100, 1], *, show=False):
                 zaxis=dict(
                     title=f'Market cap ({MARCAP_SCALE_LABEL})',
                     range=zrange,
+                    **independent_ticks(zrange),
                     showbackground=True,
                     backgroundcolor='white',
                     showgrid=True,
