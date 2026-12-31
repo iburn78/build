@@ -43,7 +43,7 @@ class Overview(BaseModel):
     # crawled from fnguide
     title: str
     desc: str
-    as_of: str # date fnguide created title/desc; yyyy-mm-dd
+    as_of: str # FnGuide date, or check date when the overview is unavailable
     updated: str # current overview update time: yyyy-mm-dd HH:MM
 
     def needs_refresh(self):
@@ -99,11 +99,15 @@ class Overview(BaseModel):
                 )
                 for li in content.select("li")
             )
+        checked_at = datetime.now()
+        as_of = date.get_text(strip=True).strip("[]").replace("/", "-") if date else ""
+        if not as_of and not desc.strip():
+            as_of = checked_at.strftime("%Y-%m-%d")
         return cls(
             title = title.get_text(strip=True) if title else "",
             desc = desc,
-            as_of = date.get_text(strip=True).strip("[]").replace("/","-") if date else "",
-            updated = datetime.now().strftime("%Y-%m-%d %H:%M"),
+            as_of = as_of,
+            updated = checked_at.strftime("%Y-%m-%d %H:%M"),
         )
 
 class Business(InfoSection):
