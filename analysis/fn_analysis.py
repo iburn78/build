@@ -544,28 +544,45 @@ def update_profile_analysis(profile, force: bool = False) -> tuple[bool, str | N
             profile.data["fn_analysis"] = cached
             changed = True
 
-    timestamp = cached.get("updated")
-    stale = (not _has_observations(cached) or cached.get("schema_version") != SCHEMA_VERSION
-             or not timestamp)
+    # An empty response can be valid. Keep its check time separate from the
+    # timestamp of the last successful data update.
+    checked_empty = cached.get("empty_checked_schema_version") == SCHEMA_VERSION
+    timestamp = cached.get("empty_checked_at") if checked_empty else cached.get("updated")
+    stale = (not timestamp or (
+        not checked_empty and (
+            not _has_observations(cached) or cached.get("schema_version") != SCHEMA_VERSION
+        )
+    ))
     if timestamp:
         try:
             stale = stale or datetime.now() - datetime.fromisoformat(timestamp) >= timedelta(days=FN_UPDATE_INTERVAL_DAYS)
         except (ValueError, TypeError):
             stale = True
     if force or stale:
+        collection_errors = []
         try:
             fresh = collect_profile_analysis(str(profile.code), float(meta.get("unit") or 100_000_000),
-                                             profile_meta=meta)
+                                             error_sink=collection_errors, profile_meta=meta)
         except Exception as error:
             return changed, str(error)
         if _has_observations(fresh):
             cached = _prepare_analysis(_merge_partial(cached, fresh), meta)
+            cached.pop("empty_checked_at", None)
+            cached.pop("empty_checked_schema_version", None)
             cached["updated"] = fresh["updated"]
             profile.data["fn_analysis"] = cached
             set_cost_assessment(profile.financials, latest_cost_assessment(cached))
             changed = True
         else:
-            return changed, "FnGuide returned no usable observations; saved data and timestamp were retained."
+            if collection_errors:
+                return changed, "FnGuide returned no usable observations: " + "; ".join(collection_errors)
+            cached = {
+                **cached,
+                "empty_checked_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "empty_checked_schema_version": SCHEMA_VERSION,
+            }
+            profile.data["fn_analysis"] = cached
+            changed = True
     return changed, None
 
 
